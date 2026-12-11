@@ -66,13 +66,35 @@ async def test_list_filters_by_vendor_and_status(client: AsyncClient) -> None:
 
 def sort_key(item: dict[str, Any], sort: str) -> tuple[Any, UUID]:
     value = item[sort]
-    if sort == "created_at":
+    if sort in ("created_at", "sent_at"):
         value = datetime.fromisoformat(value)
     return value, UUID(item["id"])  # the id breaks ties, like in the API
 
 
+def expected_order(rows: list[dict[str, Any]], sort: str, order: str) -> list[dict[str, Any]]:
+    reverse = order == "desc"
+    if sort != "sent_at":
+        return sorted(rows, key=lambda row: sort_key(row, sort), reverse=reverse)
+    # Proposals that haven't been sent have no date: they come last, in either direction.
+    sent = [row for row in rows if row["sent_at"] is not None]
+    unsent = [row for row in rows if row["sent_at"] is None]
+    by_date = sorted(sent, key=lambda row: sort_key(row, sort), reverse=reverse)
+    return by_date + sorted(unsent, key=lambda row: UUID(row["id"]), reverse=reverse)
+
+
 @pytest.mark.parametrize(
-    "sort", ["delivery_date", "created_at", "quantity", "vendor_id", "item_id"]
+    "sort",
+    [
+        "id",
+        "vendor_id",
+        "item_id",
+        "quantity",
+        "delivery_date",
+        "status",
+        "delivery_attempts",
+        "sent_at",
+        "created_at",
+    ],
 )
 @pytest.mark.parametrize("order", ["asc", "desc"])
 async def test_paging_returns_every_row_once_in_order(
@@ -84,14 +106,15 @@ async def test_paging_returns_every_row_once_in_order(
             vendor_id=f"VEN-0{number % 2 + 1}",
             item_id=f"ITM-{number % 4:05d}",
             quantity=10 * (number % 3 + 1),
+            approved=number % 3 == 0,  # a mix of statuses, so sorting by status has ties to break
+            sent_minutes_ago=number * 5 if number % 3 == 1 else None,  # most are not sent
         )
 
     rows = await read_all_pages(client, {"sort": sort, "order": order, "limit": 3})
 
     assert len(rows) == 7  # no row returned twice...
     assert len({row["id"] for row in rows}) == 7  # ...and none missing
-    expected = sorted(rows, key=lambda row: sort_key(row, sort), reverse=order == "desc")
-    assert rows == expected
+    assert rows == expected_order(rows, sort, order)
 
 
 async def test_approving_while_paging_skips_nothing(client: AsyncClient) -> None:
@@ -127,6 +150,26 @@ async def test_bad_cursors_get_400(client: AsyncClient) -> None:
     first_page = (await client.get("/proposals", params={"limit": 1}, headers=VIEWER)).json()
     other_sort = {"limit": 1, "sort": "quantity", "cursor": first_page["next_cursor"]}
     assert (await client.get("/proposals", params=other_sort, headers=VIEWER)).status_code == 400
+
+
+async def test_search_finds_part_of_an_id_item_or_approver(client: AsyncClient) -> None:
+    pending_id = insert_proposal(NEXT_MONTH[0], item_id="ITM-00042")
+    approved_id = insert_proposal(NEXT_MONTH[0], item_id="ITM-00077", approved=True)
+
+    async def search(text: str, **filters: str) -> set[str]:
+        params = {"search": text, **filters}
+        response = await client.get("/proposals", params=params, headers=VIEWER)
+        assert response.status_code == 200
+        return {item["id"] for item in response.json()["items"]}
+
+    assert await search("ITM-00042") == {str(pending_id)}
+    assert await search("itm-0007") == {str(approved_id)}  # part of it, any capitals
+    assert await search(str(pending_id)[:8]) == {str(pending_id)}
+    assert await search("planner-test") == {str(approved_id)}  # who approved it
+    assert await search("ITM-0", status="approved") == {str(approved_id)}  # with another filter
+    assert await search("nothing like this") == set()
+    assert await search("%") == set()  # a percent sign is just text, not "match everything"
+    assert await search("   ") == {str(pending_id), str(approved_id)}  # blank means no search
 
 
 @pytest.mark.parametrize(

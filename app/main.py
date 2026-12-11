@@ -39,16 +39,31 @@ class Status(StrEnum):
 
 
 class SortBy(StrEnum):
-    DELIVERY_DATE = "delivery_date"
-    CREATED_AT = "created_at"
-    QUANTITY = "quantity"
+    # Paging compares each row with the last one, and an empty value can't be compared.
+    # So these are columns that are never empty, except sent_at (see `empty_sent_at`).
+    ID = "id"
     VENDOR_ID = "vendor_id"
     ITEM_ID = "item_id"
+    QUANTITY = "quantity"
+    DELIVERY_DATE = "delivery_date"
+    STATUS = "status"
+    DELIVERY_ATTEMPTS = "delivery_attempts"
+    SENT_AT = "sent_at"
+    CREATED_AT = "created_at"
 
 
 class SortOrder(StrEnum):
     ASC = "asc"
     DESC = "desc"
+
+
+def empty_sent_at(order: SortOrder) -> str:
+    """Stands in for the missing `sent_at` of a proposal that hasn't been sent.
+
+    Later than any date going up, earlier than any date going down: either way,
+    the proposals without a date come last.
+    """
+    return "infinity" if order is SortOrder.ASC else "-infinity"
 
 
 class Proposal(BaseModel):
@@ -105,8 +120,10 @@ class PageCursor(BaseModel):
             return date.fromisoformat(self.last_value)
         if self.sort is SortBy.CREATED_AT:
             return datetime.fromisoformat(self.last_value)
-        if self.sort is SortBy.QUANTITY:
+        if self.sort in (SortBy.QUANTITY, SortBy.DELIVERY_ATTEMPTS):
             return int(self.last_value)
+        if self.sort is SortBy.SENT_AT and self.last_value not in ("infinity", "-infinity"):
+            datetime.fromisoformat(self.last_value)  # fails early if it isn't a date and time
         return self.last_value
 
 
@@ -162,6 +179,15 @@ async def load_calendar(
     return {calendar_date: is_open for calendar_date, is_open in await cursor.fetchall()}
 
 
+def contains_pattern(text: str) -> str:
+    """A LIKE pattern matching any value that contains `text`.
+
+    `%` and `_` are wildcards in LIKE, so they are escaped to be searched as plain text.
+    """
+    escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
 def not_pending(proposal: Proposal) -> HTTPException:
     return HTTPException(
         409,
@@ -179,6 +205,7 @@ async def list_proposals(
     status: Status | None = None,
     sort: SortBy = SortBy.DELIVERY_DATE,
     order: SortOrder = SortOrder.ASC,
+    search: Annotated[str | None, Query(max_length=100)] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     cursor: str | None = None,
 ) -> ProposalPage:
@@ -193,8 +220,21 @@ async def list_proposals(
     if status is not None:
         conditions.append(sql.SQL("status = %(status)s"))
         params["status"] = status
+    if search and search.strip():
+        # ponytail: a plain scan is fine for a few thousand rows; add a trigram index for more.
+        conditions.append(
+            sql.SQL(
+                "(id::text ILIKE %(search)s OR item_id ILIKE %(search)s"
+                " OR approved_by ILIKE %(search)s)"
+            )
+        )
+        params["search"] = contains_pattern(search.strip())
 
-    column = sql.Identifier(sort)  # safe: `sort` can only be one of the SortBy values
+    column: sql.Composable = sql.Identifier(sort)  # safe: `sort` is always a SortBy value
+    if sort is SortBy.SENT_AT:
+        column = sql.SQL("COALESCE(sent_at, {}::timestamptz)").format(
+            sql.Literal(empty_sent_at(order))
+        )
     direction = sql.SQL("ASC" if order is SortOrder.ASC else "DESC")
 
     if cursor is not None:
@@ -219,8 +259,11 @@ async def list_proposals(
     next_cursor = None
     if has_more:
         last_row = page[-1]
+        last_value = getattr(last_row, sort)
+        if sort is SortBy.SENT_AT and last_value is None:
+            last_value = empty_sent_at(order)
         next_cursor = PageCursor(
-            sort=sort, order=order, last_value=str(getattr(last_row, sort)), last_id=last_row.id
+            sort=sort, order=order, last_value=str(last_value), last_id=last_row.id
         ).encode()
     return ProposalPage(items=page, next_cursor=next_cursor)
 

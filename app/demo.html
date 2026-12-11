@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Order proposals · demo</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%234f46e5'/%3E%3Cpath d='M17 14h6v6h6v6h-6v6h-6v-6h-6v-6h6Z' fill='white'/%3E%3C/svg%3E">
 <style>
   :root {
     --page: #f4f5f7;
@@ -29,6 +30,12 @@
   .topbar {
     display: flex; flex-wrap: wrap; gap: 16px; justify-content: space-between; align-items: end;
     padding: 20px 32px; background: var(--card); border-bottom: 1px solid var(--border);
+  }
+  .brand { display: flex; gap: 14px; align-items: center; }
+  .logo { flex-shrink: 0; }
+  .brand-name {
+    color: var(--primary); font-size: 11px; font-weight: 700;
+    letter-spacing: 0.1em; text-transform: uppercase;
   }
   .topbar h1 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -0.01em; }
   .topbar p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
@@ -80,6 +87,9 @@
     text-align: left; color: var(--muted); font-size: 12px; font-weight: 600;
     text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap;
   }
+  thead th[data-sort] { cursor: pointer; user-select: none; }
+  thead th[data-sort]:hover { color: var(--text); }
+  .arrow { color: var(--primary); }
   tbody td { padding: 10px 16px; border-bottom: 1px solid #f0f2f4; white-space: nowrap; }
   tbody tr:hover { background: #fafaff; }
   tr.just-changed { animation: flash 1.8s ease-out; }
@@ -88,6 +98,7 @@
   .number { text-align: right; font-variant-numeric: tabular-nums; }
   .code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
   .muted { color: var(--muted); }
+  .copyable { cursor: pointer; color: var(--primary); }
   .erp-result { display: inline-block; max-width: 280px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
   .result-sent { color: var(--green); }
   .result-rejected { color: var(--red); }
@@ -131,9 +142,18 @@
 <body>
 
 <header class="topbar">
-  <div>
-    <h1>Order proposals</h1>
-    <p>Planners' review queue · demo page, not part of the brief · it calls the real API</p>
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 40 40" width="44" height="44" role="img" aria-label="Pharmacy wholesale logo">
+      <rect width="40" height="40" rx="10" fill="#4f46e5"/>
+      <path d="M6 18 20 6 34 18V34H6Z" fill="#ffffff" fill-opacity="0.18"/>
+      <path d="M17 14h6v6h6v6h-6v6h-6v-6h-6v-6h6Z" fill="#ffffff"/>
+      <path d="M11 36h18" stroke="#ffffff" stroke-opacity="0.55" stroke-width="2" stroke-linecap="round"/>
+    </svg>
+    <div>
+      <div class="brand-name">Pharmacy Wholesale</div>
+      <h1>Order proposals</h1>
+      <p>Planners' review queue · demo page, not part of the brief · it calls the real API</p>
+    </div>
   </div>
   <div class="topbar-controls">
     <label class="control"><span>Signed in as</span><input id="user-id" value="maria" size="10"></label>
@@ -157,6 +177,10 @@
 
 <main>
   <section class="card toolbar">
+    <label class="control">
+      <span>Search</span>
+      <input id="search" type="search" placeholder="ID, item or approver" size="24">
+    </label>
     <div class="control">
       <span>Status</span>
       <div class="segmented" id="status">
@@ -178,11 +202,15 @@
     <label class="control">
       <span>Sort by</span>
       <select id="sort">
-        <option value="delivery_date">Delivery date</option>
-        <option value="created_at">Created</option>
-        <option value="quantity">Quantity</option>
+        <option value="id">ID</option>
         <option value="vendor_id">Vendor</option>
         <option value="item_id">Item</option>
+        <option value="quantity">Quantity</option>
+        <option value="delivery_date" selected>Delivery date</option>
+        <option value="status">Status</option>
+        <option value="delivery_attempts">Attempts</option>
+        <option value="sent_at">Sent at</option>
+        <option value="created_at">Created</option>
       </select>
     </label>
     <label class="control">
@@ -208,8 +236,16 @@
       <table>
         <thead>
           <tr>
-            <th>Vendor</th><th>Item</th><th class="number">Quantity</th><th>Delivery</th>
-            <th>Status</th><th class="number">Attempts</th><th>ERP result</th><th>Approved by</th><th></th>
+            <th data-sort="id">ID<span class="arrow"></span></th>
+            <th data-sort="vendor_id">Vendor<span class="arrow"></span></th>
+            <th data-sort="item_id">Item<span class="arrow"></span></th>
+            <th data-sort="quantity" class="number">Quantity<span class="arrow"></span></th>
+            <th data-sort="delivery_date">Delivery<span class="arrow"></span></th>
+            <th data-sort="status">Status<span class="arrow"></span></th>
+            <th data-sort="delivery_attempts" class="number">Attempts<span class="arrow"></span></th>
+            <th>ERP result</th>
+            <th data-sort="sent_at">Sent at<span class="arrow"></span></th>
+            <th>Approved by</th><th></th>
           </tr>
         </thead>
         <tbody id="rows"></tbody>
@@ -239,6 +275,7 @@ const ERP_MODE_MESSAGES = {
 
 const state = {
   status: "pending",
+  search: "",
   vendor: "",
   sort: "delivery_date",
   order: "asc",
@@ -293,10 +330,20 @@ function apiHeaders() {
   };
 }
 
+function showSortArrows() {
+  for (const header of document.querySelectorAll("th[data-sort]")) {
+    const isSortedByThis = header.dataset.sort === state.sort;
+    const arrow = state.order === "asc" ? " ▲" : " ▼";
+    header.querySelector(".arrow").textContent = isSortedByThis ? arrow : "";
+  }
+}
+
 async function loadPage() {
+  showSortArrows();
   const params = new URLSearchParams({ sort: state.sort, order: state.order, limit: state.pageSize });
   if (state.status) params.set("status", state.status);
   if (state.vendor) params.set("vendor_id", state.vendor);
+  if (state.search) params.set("search", state.search);
   const cursor = state.pageCursors.at(-1);
   if (cursor) params.set("cursor", cursor);
 
@@ -374,7 +421,7 @@ function showRows(proposals) {
   tableBody.replaceChildren();
   if (proposals.length === 0) {
     const emptyCell = tableBody.insertRow().insertCell();
-    emptyCell.colSpan = 9;
+    emptyCell.colSpan = 11;
     emptyCell.className = "empty";
     emptyCell.textContent = "No proposals match these filters.";
     return;
@@ -392,6 +439,7 @@ function proposalRow(proposal) {
   }
   state.knownStatuses.set(proposal.id, proposal.status);
 
+  addIdCell(row, proposal.id);
   addCell(row, proposal.vendor_id);
   addCell(row, proposal.item_id, "code");
   addCell(row, proposal.quantity.toLocaleString("en-GB"), "number");
@@ -399,6 +447,7 @@ function proposalRow(proposal) {
   addCell(row).appendChild(statusPill(proposal.status));
   addCell(row, proposal.delivery_attempts || "—", "number muted");
   addCell(row).appendChild(erpResult(proposal));
+  addCell(row, sentAt(proposal), "muted");
   addCell(row, approvedBy(proposal), "muted");
   if (proposal.status === "pending") {
     addCell(row).appendChild(approveButton(proposal.id));
@@ -413,6 +462,17 @@ function addCell(row, text = "", className = "") {
   cell.textContent = text;
   cell.className = className;
   return cell;
+}
+
+function addIdCell(row, proposalId) {
+  // The full id is a long UUID: show the first 8 characters, copy the whole thing on click.
+  // It is also the order id the worker sends to the ERP, and it appears in the worker's log.
+  const cell = addCell(row, proposalId.slice(0, 8), "code copyable");
+  cell.title = `${proposalId} (click to copy)`;
+  cell.onclick = () => {
+    navigator.clipboard.writeText(proposalId);
+    showToast(`Copied the full id: ${proposalId}`);
+  };
 }
 
 function statusPill(status) {
@@ -440,6 +500,12 @@ function erpResult(proposal) {
   }
   result.title = result.textContent;
   return result;
+}
+
+function sentAt(proposal) {
+  if (!proposal.sent_at) return "—";
+  const sentTime = new Date(proposal.sent_at);
+  return `${dayFormat.format(sentTime)}, ${timeFormat.format(sentTime)}`;
 }
 
 function approvedBy(proposal) {
@@ -501,9 +567,33 @@ function startFromFirstPage() {
   loadPage();
 }
 
+let searchTimer;
+byId("search").oninput = (event) => {
+  clearTimeout(searchTimer); // wait until the typing pauses before asking the API
+  searchTimer = setTimeout(() => {
+    state.search = event.target.value.trim();
+    if (state.search && state.status) {
+      state.status = ""; // searching looks through every status, not just the selected tab
+      selectSegment("status", "");
+    }
+    startFromFirstPage();
+  }, 300);
+};
+
 onSegmentClick("status", (status) => { state.status = status; startFromFirstPage(); });
 onSegmentClick("role", () => loadPage());
 onSegmentClick("erp-mode", saveErpMode);
+document.querySelector("thead").onclick = (event) => {
+  const header = event.target.closest("th[data-sort]");
+  if (!header) return;
+  // A first click sorts ascending; clicking the same column again flips the direction.
+  const isSortedByThis = header.dataset.sort === state.sort;
+  state.order = isSortedByThis && state.order === "asc" ? "desc" : "asc";
+  state.sort = header.dataset.sort;
+  byId("sort").value = state.sort; // keep the dropdowns in step with the headers
+  byId("order").value = state.order;
+  startFromFirstPage();
+};
 byId("vendor").onchange = (event) => { state.vendor = event.target.value; startFromFirstPage(); };
 byId("sort").onchange = (event) => { state.sort = event.target.value; startFromFirstPage(); };
 byId("order").onchange = (event) => { state.order = event.target.value; startFromFirstPage(); };

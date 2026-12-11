@@ -28,8 +28,9 @@ def insert_proposal(
     item_id: str = "ITM-00001",
     quantity: int = 10,
     approved: bool = False,
+    sent_minutes_ago: int | None = None,
 ) -> UUID:
-    """Insert a pending proposal, or an approved one that is due for delivery."""
+    """Insert a pending proposal, an approved one that is due for delivery, or a sent one."""
     with psycopg.connect(TEST_DATABASE_URL) as connection:
         cursor = connection.execute(
             "INSERT INTO order_proposals (vendor_id, item_id, quantity, delivery_date)"
@@ -44,6 +45,13 @@ def insert_proposal(
                 "UPDATE order_proposals SET status = 'approved', approved_by = 'planner-test',"
                 " approved_at = now(), next_attempt_at = now() WHERE id = %s",
                 (proposal_id,),
+            )
+        if sent_minutes_ago is not None:
+            connection.execute(
+                "UPDATE order_proposals SET status = 'sent', approved_by = 'planner-test',"
+                " approved_at = now() - interval '1 day', erp_reference = 'ERP-TEST',"
+                " sent_at = now() - make_interval(mins => %s) WHERE id = %s",
+                (sent_minutes_ago, proposal_id),
             )
     return proposal_id
 
