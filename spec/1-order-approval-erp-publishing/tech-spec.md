@@ -289,10 +289,10 @@ The brief asks for a backend only. The demo page exists so the scenarios can be 
 
 **Page.** `GET /demo` serves `app/demo.html` from the same origin, so no CORS is needed. It is one HTML file with plain JavaScript, no build step and no frontend dependencies. It has:
 - A role switch (planner or viewer) and a user-id field. These set the `X-User-Id` and `X-User-Role` headers, standing in for the gateway.
-- Filters for vendor and status, a sort selector, and "next page" via `next_cursor`.
+- Status tabs, a vendor filter, sort and order, a rows-per-page choice (20, 50, 100 or 200), and previous/next buttons. Next uses `next_cursor`; previous goes back to a cursor the page already used.
 - A table of proposals, coloured by status, showing `delivery_attempts`, `last_error`, `erp_reference` and `erp_rejection_reason`.
-- An Approve button per row. A 422 shows the suggested `next_open_day`, with a one-click "approve for that day". A 409 shows who already approved.
-- Polling every 2 s, so `approved` visibly turns into `sent` or `erp_rejected`.
+- An Approve button per row. Results appear as pop-up notifications: a 422 shows the suggested `next_open_day` with a one-click "approve for that day", and a 409 shows who already approved.
+- Polling every 2 s, so `approved` visibly turns into `sent` or `erp_rejected`. A row flashes when its status changes.
 - A fake-ERP mode switch: normal, down or reject all.
 
 **Endpoints.** Demo only, no auth:

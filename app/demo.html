@@ -2,160 +2,319 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Order proposals (demo)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Order proposals · demo</title>
 <style>
-  body { font-family: system-ui, sans-serif; margin: 24px; color: #222; }
-  .controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-bottom: 12px; }
-  label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #555; }
-  table { border-collapse: collapse; width: 100%; font-size: 14px; }
-  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #eee; }
-  .status { padding: 2px 8px; border-radius: 10px; font-size: 12px; }
-  .pending { background: #e8eaff; }
-  .approved { background: #fff3c4; }
-  .sent { background: #d9f5dd; }
-  .erp_rejected { background: #fddcdc; }
-  #message { min-height: 28px; margin: 8px 0; }
-  #message.problem { color: #b00020; }
+  :root {
+    --page: #f4f5f7;
+    --card: #ffffff;
+    --border: #e4e7eb;
+    --text: #1b1f24;
+    --muted: #6b7280;
+    --primary: #4f46e5;
+    --primary-hover: #4338ca;
+    --green: #15803d;
+    --amber: #b45309;
+    --red: #b91c1c;
+    --blue: #1d4ed8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--page);
+    color: var(--text);
+    font: 14px/1.5 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+
+  .topbar {
+    display: flex; flex-wrap: wrap; gap: 16px; justify-content: space-between; align-items: end;
+    padding: 20px 32px; background: var(--card); border-bottom: 1px solid var(--border);
+  }
+  .topbar h1 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -0.01em; }
+  .topbar p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+  .topbar-controls { display: flex; flex-wrap: wrap; gap: 20px; align-items: end; }
+
+  main { max-width: 1320px; margin: 24px auto; padding: 0 32px; display: grid; gap: 16px; }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+  }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 16px 24px; align-items: end; padding: 16px 20px; }
+
+  .control { display: flex; flex-direction: column; gap: 6px; }
+  .control > span { font-size: 12px; font-weight: 500; color: var(--muted); }
+  select, input {
+    height: 34px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px;
+    background: #fff; color: inherit; font: inherit;
+  }
+  select:focus, input:focus, button:focus-visible { outline: 2px solid rgba(79, 70, 229, 0.35); outline-offset: 1px; }
+
+  .segmented { display: inline-flex; gap: 2px; padding: 3px; background: #eceef2; border-radius: 9px; }
+  .segmented button {
+    border: 0; border-radius: 7px; padding: 5px 12px; background: transparent;
+    color: var(--muted); font: inherit; font-weight: 500; cursor: pointer;
+  }
+  .segmented button[aria-pressed="true"] {
+    background: #fff; color: var(--text); box-shadow: 0 1px 2px rgba(16, 24, 40, 0.14);
+  }
+  #erp-mode button[data-value="normal"][aria-pressed="true"] { color: var(--green); }
+  #erp-mode button[data-value="down"][aria-pressed="true"] { color: var(--amber); }
+  #erp-mode button[data-value="reject_all"][aria-pressed="true"] { color: var(--red); }
+
+  button.primary {
+    border: 0; border-radius: 8px; padding: 6px 14px; background: var(--primary);
+    color: #fff; font: inherit; font-weight: 600; cursor: pointer;
+  }
+  button.primary:hover { background: var(--primary-hover); }
+  button.primary:disabled { opacity: 0.6; cursor: default; }
+  button.secondary {
+    border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px;
+    background: #fff; color: var(--text); font: inherit; cursor: pointer;
+  }
+  button.secondary:disabled { color: #b3b9c2; cursor: default; }
+
+  .table-wrapper { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  thead th {
+    padding: 10px 16px; background: #fafbfc; border-bottom: 1px solid var(--border);
+    text-align: left; color: var(--muted); font-size: 12px; font-weight: 600;
+    text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap;
+  }
+  tbody td { padding: 10px 16px; border-bottom: 1px solid #f0f2f4; white-space: nowrap; }
+  tbody tr:hover { background: #fafaff; }
+  tr.just-changed { animation: flash 1.8s ease-out; }
+  @keyframes flash { from { background: #fff4c2; } to { background: transparent; } }
+
+  .number { text-align: right; font-variant-numeric: tabular-nums; }
+  .code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+  .muted { color: var(--muted); }
+  .erp-result { display: inline-block; max-width: 280px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+  .result-sent { color: var(--green); }
+  .result-rejected { color: var(--red); }
+  .result-retrying { color: var(--amber); }
+
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px;
+    border-radius: 999px; font-size: 12px; font-weight: 600;
+  }
+  .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .pill.pending { color: var(--blue); background: #eef3ff; }
+  .pill.approved { color: var(--amber); background: #fff6e5; }
+  .pill.sent { color: var(--green); background: #eafbf0; }
+  .pill.erp_rejected { color: var(--red); background: #fdeeee; }
+
+  .empty { padding: 48px 16px; text-align: center; color: var(--muted); }
+  .table-footer {
+    display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; align-items: center;
+    padding: 12px 16px; color: var(--muted); font-size: 13px;
+  }
+  .live { display: inline-flex; align-items: center; gap: 8px; }
+  .live::before {
+    content: ""; width: 8px; height: 8px; border-radius: 50%;
+    background: #22c55e; box-shadow: 0 0 0 3px #dcfce7;
+  }
+  .pager { display: flex; gap: 8px; }
+
+  .toasts { position: fixed; right: 24px; bottom: 24px; z-index: 10; display: grid; gap: 10px; }
+  .toast {
+    display: flex; gap: 12px; align-items: center; justify-content: space-between;
+    min-width: 300px; max-width: 460px; padding: 12px 14px; border-radius: 10px;
+    background: #111827; color: #f9fafb; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.2);
+  }
+  .toast.problem { background: #7f1d1d; }
+  .toast button {
+    flex-shrink: 0; border: 0; border-radius: 7px; padding: 5px 10px;
+    background: #fff; color: #111827; font: inherit; font-weight: 600; cursor: pointer;
+  }
 </style>
 </head>
 <body>
-<h1>Order proposals</h1>
-<p>Demo page, not part of the brief. It calls the real API, the same way the planners' UI would.</p>
 
-<div class="controls">
-  <label>User id <input id="user-id" value="maria"></label>
-  <label>Role
-    <select id="role">
-      <option value="planner">planner</option>
-      <option value="viewer">viewer</option>
-    </select>
-  </label>
-  <label>Vendor
-    <select id="vendor">
-      <option value="">all</option>
-      <option>VEN-01</option><option>VEN-02</option><option>VEN-03</option><option>VEN-04</option>
-      <option>VEN-05</option><option>VEN-06</option><option>VEN-07</option><option>VEN-08</option>
-    </select>
-  </label>
-  <label>Status
-    <select id="status">
-      <option value="">all</option>
-      <option selected>pending</option>
-      <option>approved</option>
-      <option>sent</option>
-      <option>erp_rejected</option>
-    </select>
-  </label>
-  <label>Sort by
-    <select id="sort">
-      <option>delivery_date</option>
-      <option>created_at</option>
-      <option>quantity</option>
-      <option>vendor_id</option>
-      <option>item_id</option>
-    </select>
-  </label>
-  <label>Order
-    <select id="order">
-      <option>asc</option>
-      <option>desc</option>
-    </select>
-  </label>
-  <button id="first-page">First page</button>
-  <button id="next-page">Next page</button>
-  <label>Fake ERP
-    <select id="erp-mode">
-      <option value="normal">normal</option>
-      <option value="down">down</option>
-      <option value="reject_all">rejects everything</option>
-    </select>
-  </label>
-</div>
+<header class="topbar">
+  <div>
+    <h1>Order proposals</h1>
+    <p>Planners' review queue · demo page, not part of the brief · it calls the real API</p>
+  </div>
+  <div class="topbar-controls">
+    <label class="control"><span>Signed in as</span><input id="user-id" value="maria" size="10"></label>
+    <div class="control">
+      <span>Role</span>
+      <div class="segmented" id="role">
+        <button data-value="planner" aria-pressed="true">Planner</button>
+        <button data-value="viewer" aria-pressed="false">Viewer</button>
+      </div>
+    </div>
+    <div class="control">
+      <span>Fake ERP</span>
+      <div class="segmented" id="erp-mode">
+        <button data-value="normal" aria-pressed="true">Normal</button>
+        <button data-value="down" aria-pressed="false">Down</button>
+        <button data-value="reject_all" aria-pressed="false">Rejects all</button>
+      </div>
+    </div>
+  </div>
+</header>
 
-<div id="message"></div>
+<main>
+  <section class="card toolbar">
+    <div class="control">
+      <span>Status</span>
+      <div class="segmented" id="status">
+        <button data-value="" aria-pressed="false">All</button>
+        <button data-value="pending" aria-pressed="true">Pending</button>
+        <button data-value="approved" aria-pressed="false">Approved</button>
+        <button data-value="sent" aria-pressed="false">Sent</button>
+        <button data-value="erp_rejected" aria-pressed="false">Rejected</button>
+      </div>
+    </div>
+    <label class="control">
+      <span>Vendor</span>
+      <select id="vendor">
+        <option value="">All vendors</option>
+        <option>VEN-01</option><option>VEN-02</option><option>VEN-03</option><option>VEN-04</option>
+        <option>VEN-05</option><option>VEN-06</option><option>VEN-07</option><option>VEN-08</option>
+      </select>
+    </label>
+    <label class="control">
+      <span>Sort by</span>
+      <select id="sort">
+        <option value="delivery_date">Delivery date</option>
+        <option value="created_at">Created</option>
+        <option value="quantity">Quantity</option>
+        <option value="vendor_id">Vendor</option>
+        <option value="item_id">Item</option>
+      </select>
+    </label>
+    <label class="control">
+      <span>Order</span>
+      <select id="order">
+        <option value="asc">Ascending</option>
+        <option value="desc">Descending</option>
+      </select>
+    </label>
+    <label class="control">
+      <span>Rows per page</span>
+      <select id="page-size">
+        <option>20</option>
+        <option selected>50</option>
+        <option>100</option>
+        <option>200</option>
+      </select>
+    </label>
+  </section>
 
-<table>
-  <thead>
-    <tr>
-      <th>Vendor</th><th>Item</th><th>Quantity</th><th>Delivery date</th><th>Status</th>
-      <th>Attempts</th><th>ERP result</th><th>Approved by</th><th></th>
-    </tr>
-  </thead>
-  <tbody id="rows"></tbody>
-</table>
+  <section class="card">
+    <div class="table-wrapper">
+      <table>
+        <thead>
+          <tr>
+            <th>Vendor</th><th>Item</th><th class="number">Quantity</th><th>Delivery</th>
+            <th>Status</th><th class="number">Attempts</th><th>ERP result</th><th>Approved by</th><th></th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div class="table-footer">
+      <span class="live">Live · refreshes every 2 seconds · <span id="updated-at"></span></span>
+      <span id="page-info"></span>
+      <div class="pager">
+        <button class="secondary" id="previous-page">← Previous</button>
+        <button class="secondary" id="next-page">Next →</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
 
 <script>
-let pageCursor = null;  // cursor of the page on screen; null means the first page
-let nextCursor = null;  // cursor of the page after it, if there is one
+const REFRESH_MILLISECONDS = 2000;
+const STATUS_LABELS = { pending: "Pending", approved: "Approved", sent: "Sent", erp_rejected: "Rejected" };
+const ERP_MODE_MESSAGES = {
+  normal: "The fake ERP works normally again, with the odd random failure.",
+  down: "The fake ERP is down: approved orders will wait and retry.",
+  reject_all: "The fake ERP now rejects every new order.",
+};
 
-function field(id) {
+const state = {
+  status: "pending",
+  vendor: "",
+  sort: "delivery_date",
+  order: "asc",
+  pageSize: 50,
+  pageCursors: [null], // the cursor that opens each page visited so far; the last one is on screen
+  nextCursor: null,
+  knownStatuses: new Map(), // proposal id -> status at the last refresh, to highlight changes
+};
+
+const dayFormat = new Intl.DateTimeFormat("en-GB", {
+  weekday: "short", day: "numeric", month: "short", timeZone: "UTC",
+});
+const timeFormat = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
+
+function byId(id) {
   return document.getElementById(id);
 }
 
+function formatDay(isoDate) {
+  return dayFormat.format(new Date(`${isoDate}T00:00:00Z`));
+}
+
+// ---- Segmented buttons (role, fake ERP, status) ----
+
+function selectedValue(groupId) {
+  return byId(groupId).querySelector('[aria-pressed="true"]').dataset.value;
+}
+
+function selectSegment(groupId, value) {
+  for (const button of byId(groupId).querySelectorAll("button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.value === value));
+  }
+}
+
+function onSegmentClick(groupId, handleChoice) {
+  byId(groupId).addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    selectSegment(groupId, button.dataset.value);
+    handleChoice(button.dataset.value);
+  });
+}
+
+// ---- Talking to the API ----
+
 function apiHeaders() {
-  // In production the auth gateway sets these. Here the form does.
+  // In production the auth gateway sets these two headers. Here the page does.
   return {
     "Content-Type": "application/json",
-    "X-User-Id": field("user-id").value,
-    "X-User-Role": field("role").value,
+    "X-User-Id": byId("user-id").value,
+    "X-User-Role": selectedValue("role"),
   };
 }
 
-function showMessage(text, isProblem = false) {
-  field("message").textContent = text;
-  field("message").className = isProblem ? "problem" : "";
-}
-
 async function loadPage() {
-  const params = new URLSearchParams({ sort: field("sort").value, order: field("order").value, limit: "20" });
-  if (field("vendor").value) params.set("vendor_id", field("vendor").value);
-  if (field("status").value) params.set("status", field("status").value);
-  if (pageCursor) params.set("cursor", pageCursor);
+  const params = new URLSearchParams({ sort: state.sort, order: state.order, limit: state.pageSize });
+  if (state.status) params.set("status", state.status);
+  if (state.vendor) params.set("vendor_id", state.vendor);
+  const cursor = state.pageCursors.at(-1);
+  if (cursor) params.set("cursor", cursor);
 
-  const response = await fetch(`/proposals?${params}`, { headers: apiHeaders() });
+  let response;
+  try {
+    response = await fetch(`/proposals?${params}`, { headers: apiHeaders() });
+  } catch {
+    showToast("Can't reach the API. Is it running?", "problem");
+    return;
+  }
   if (!response.ok) {
-    showMessage(`Could not load proposals (HTTP ${response.status}).`, true);
+    showToast(`Could not load proposals (HTTP ${response.status}).`, "problem");
     return;
   }
   const page = await response.json();
-  nextCursor = page.next_cursor;
-  field("next-page").disabled = !nextCursor;
+  state.nextCursor = page.next_cursor;
   showRows(page.items);
-}
-
-function addCell(row, text) {
-  const cell = row.insertCell();
-  cell.textContent = text ?? "";
-  return cell;
-}
-
-function showRows(proposals) {
-  const tableBody = field("rows");
-  tableBody.innerHTML = "";
-  for (const proposal of proposals) {
-    const row = tableBody.insertRow();
-    addCell(row, proposal.vendor_id);
-    addCell(row, proposal.item_id);
-    addCell(row, proposal.quantity);
-    addCell(row, proposal.delivery_date);
-
-    const statusBadge = document.createElement("span");
-    statusBadge.className = `status ${proposal.status}`;
-    statusBadge.textContent = proposal.status;
-    addCell(row, "").appendChild(statusBadge);
-
-    addCell(row, proposal.delivery_attempts);
-    addCell(row, proposal.erp_reference || proposal.erp_rejection_reason || proposal.last_error);
-    addCell(row, proposal.approved_by);
-
-    const actionCell = addCell(row, "");
-    if (proposal.status === "pending") {
-      const approveButton = document.createElement("button");
-      approveButton.textContent = "Approve";
-      approveButton.onclick = () => approve(proposal.id);
-      actionCell.appendChild(approveButton);
-    }
-  }
+  updateFooter(page.items.length);
 }
 
 async function approve(proposalId, deliveryDate = null) {
@@ -167,55 +326,197 @@ async function approve(proposalId, deliveryDate = null) {
   const answer = await response.json();
 
   if (response.status === 202) {
-    showMessage(`Approved for delivery on ${answer.delivery_date}. The worker is sending it to the ERP.`);
+    showToast(`Approved for ${formatDay(answer.delivery_date)}. Sending it to the ERP…`);
   } else if (response.status === 403) {
-    showMessage("Viewers can't approve proposals.", true);
+    showToast("Viewers can look, but only planners can approve.", "problem");
   } else if (response.status === 409) {
-    showMessage(`Not pending any more: ${answer.detail.status}, approved by ${answer.detail.approved_by}.`, true);
+    const status = STATUS_LABELS[answer.detail.status].toLowerCase();
+    showToast(`Already ${status}, approved by ${answer.detail.approved_by}.`, "problem");
   } else if (response.status === 422 && answer.detail.code === "delivery_date_not_open") {
     offerNextOpenDay(proposalId, answer.detail);
   } else {
-    showMessage(`Unexpected answer (HTTP ${response.status}): ${JSON.stringify(answer.detail)}`, true);
+    showToast(`Unexpected answer (HTTP ${response.status}).`, "problem");
   }
   await loadPage();
 }
 
 function offerNextOpenDay(proposalId, detail) {
+  const refusal = `The vendor can't deliver on ${formatDay(detail.delivery_date)}.`;
   if (!detail.next_open_day) {
-    showMessage(`The vendor can't deliver on ${detail.delivery_date} and has no open day in its calendar.`, true);
+    showToast(`${refusal} Its calendar has no open day.`, "problem");
     return;
   }
-  showMessage(`The vendor can't deliver on ${detail.delivery_date}. Next open day: ${detail.next_open_day}. `, true);
-  const approveButton = document.createElement("button");
-  approveButton.textContent = `Approve for ${detail.next_open_day}`;
-  approveButton.onclick = () => approve(proposalId, detail.next_open_day);
-  field("message").appendChild(approveButton);
+  const nextDay = formatDay(detail.next_open_day);
+  showToast(`${refusal} The next open day is ${nextDay}.`, "problem", {
+    label: `Approve for ${nextDay}`,
+    onClick: () => approve(proposalId, detail.next_open_day),
+  });
 }
 
 async function loadErpMode() {
   const response = await fetch("/demo/erp-mode");
-  field("erp-mode").value = (await response.json()).mode;
+  selectSegment("erp-mode", (await response.json()).mode);
 }
 
-async function saveErpMode() {
+async function saveErpMode(mode) {
   await fetch("/demo/erp-mode", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ mode: field("erp-mode").value }),
+    body: JSON.stringify({ mode }),
   });
-  showMessage(`The fake ERP is now: ${field("erp-mode").selectedOptions[0].text}.`);
+  showToast(ERP_MODE_MESSAGES[mode], mode === "normal" ? "success" : "problem");
 }
 
-for (const filterId of ["vendor", "status", "sort", "order"]) {
-  field(filterId).onchange = () => { pageCursor = null; loadPage(); };
+// ---- Drawing the table ----
+
+function showRows(proposals) {
+  const tableBody = byId("rows");
+  tableBody.replaceChildren();
+  if (proposals.length === 0) {
+    const emptyCell = tableBody.insertRow().insertCell();
+    emptyCell.colSpan = 9;
+    emptyCell.className = "empty";
+    emptyCell.textContent = "No proposals match these filters.";
+    return;
+  }
+  for (const proposal of proposals) {
+    tableBody.appendChild(proposalRow(proposal));
+  }
 }
-field("first-page").onclick = () => { pageCursor = null; loadPage(); };
-field("next-page").onclick = () => { pageCursor = nextCursor; loadPage(); };
-field("erp-mode").onchange = saveErpMode;
+
+function proposalRow(proposal) {
+  const row = document.createElement("tr");
+  const previousStatus = state.knownStatuses.get(proposal.id);
+  if (previousStatus && previousStatus !== proposal.status) {
+    row.classList.add("just-changed"); // the worker moved it since the last refresh
+  }
+  state.knownStatuses.set(proposal.id, proposal.status);
+
+  addCell(row, proposal.vendor_id);
+  addCell(row, proposal.item_id, "code");
+  addCell(row, proposal.quantity.toLocaleString("en-GB"), "number");
+  addCell(row, formatDay(proposal.delivery_date));
+  addCell(row).appendChild(statusPill(proposal.status));
+  addCell(row, proposal.delivery_attempts || "—", "number muted");
+  addCell(row).appendChild(erpResult(proposal));
+  addCell(row, approvedBy(proposal), "muted");
+  if (proposal.status === "pending") {
+    addCell(row).appendChild(approveButton(proposal.id));
+  } else {
+    addCell(row);
+  }
+  return row;
+}
+
+function addCell(row, text = "", className = "") {
+  const cell = row.insertCell();
+  cell.textContent = text;
+  cell.className = className;
+  return cell;
+}
+
+function statusPill(status) {
+  const pill = document.createElement("span");
+  pill.className = `pill ${status}`;
+  pill.textContent = STATUS_LABELS[status];
+  return pill;
+}
+
+function erpResult(proposal) {
+  const result = document.createElement("span");
+  result.className = "erp-result";
+  if (proposal.status === "sent") {
+    result.textContent = proposal.erp_reference;
+    result.classList.add("code", "result-sent");
+  } else if (proposal.status === "erp_rejected") {
+    result.textContent = proposal.erp_rejection_reason;
+    result.classList.add("result-rejected");
+  } else if (proposal.last_error) {
+    result.textContent = `Retrying · ${proposal.last_error}`;
+    result.classList.add("result-retrying");
+  } else {
+    result.textContent = "—";
+    result.classList.add("muted");
+  }
+  result.title = result.textContent;
+  return result;
+}
+
+function approvedBy(proposal) {
+  if (!proposal.approved_by) return "—";
+  return `${proposal.approved_by} · ${timeFormat.format(new Date(proposal.approved_at))}`;
+}
+
+function approveButton(proposalId) {
+  const button = document.createElement("button");
+  button.className = "primary";
+  button.textContent = "Approve";
+  button.onclick = () => {
+    button.disabled = true;
+    button.textContent = "Approving…";
+    approve(proposalId);
+  };
+  return button;
+}
+
+function updateFooter(rowCount) {
+  const pageNumber = state.pageCursors.length;
+  byId("page-info").textContent = `Page ${pageNumber} · ${rowCount} proposals shown`;
+  byId("previous-page").disabled = pageNumber === 1;
+  byId("next-page").disabled = !state.nextCursor;
+  byId("updated-at").textContent = `updated ${new Date().toLocaleTimeString("en-GB")}`;
+}
+
+// ---- Pop-up messages ----
+
+function showToast(message, kind = "success", action = null) {
+  const toasts = byId("toasts");
+  const alreadyShown = [...toasts.children].some((toast) => toast.dataset.message === message);
+  if (alreadyShown) return;
+
+  const toast = document.createElement("div");
+  toast.className = `toast ${kind}`;
+  toast.dataset.message = message;
+  const text = document.createElement("span");
+  text.textContent = message;
+  toast.appendChild(text);
+
+  if (action) {
+    const actionButton = document.createElement("button");
+    actionButton.textContent = action.label;
+    actionButton.onclick = () => {
+      toast.remove();
+      action.onClick();
+    };
+    toast.appendChild(actionButton);
+  }
+  toasts.appendChild(toast);
+  setTimeout(() => toast.remove(), action ? 12000 : 4000);
+}
+
+// ---- Wiring it up ----
+
+function startFromFirstPage() {
+  state.pageCursors = [null];
+  loadPage();
+}
+
+onSegmentClick("status", (status) => { state.status = status; startFromFirstPage(); });
+onSegmentClick("role", () => loadPage());
+onSegmentClick("erp-mode", saveErpMode);
+byId("vendor").onchange = (event) => { state.vendor = event.target.value; startFromFirstPage(); };
+byId("sort").onchange = (event) => { state.sort = event.target.value; startFromFirstPage(); };
+byId("order").onchange = (event) => { state.order = event.target.value; startFromFirstPage(); };
+byId("page-size").onchange = (event) => {
+  state.pageSize = Number(event.target.value);
+  startFromFirstPage();
+};
+byId("next-page").onclick = () => { state.pageCursors.push(state.nextCursor); loadPage(); };
+byId("previous-page").onclick = () => { state.pageCursors.pop(); loadPage(); };
 
 loadErpMode();
 loadPage();
-setInterval(loadPage, 2000);  // so you can watch approved rows turn into sent or erp_rejected
+setInterval(loadPage, REFRESH_MILLISECONDS); // so you can watch approved rows turn into sent or rejected
 </script>
 </body>
 </html>
