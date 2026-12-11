@@ -210,6 +210,7 @@
         <option value="status">Status</option>
         <option value="delivery_attempts">Attempts</option>
         <option value="sent_at">Sent at</option>
+        <option value="approved_at">Approved at</option>
         <option value="created_at">Created</option>
       </select>
     </label>
@@ -245,7 +246,8 @@
             <th data-sort="delivery_attempts" class="number">Attempts<span class="arrow"></span></th>
             <th>ERP result</th>
             <th data-sort="sent_at">Sent at<span class="arrow"></span></th>
-            <th>Approved by</th><th></th>
+            <th data-sort="approved_at" title="Sorts by when it was approved">Approved by<span class="arrow"></span></th>
+            <th></th>
           </tr>
         </thead>
         <tbody id="rows"></tbody>
@@ -288,7 +290,11 @@ const state = {
 const dayFormat = new Intl.DateTimeFormat("en-GB", {
   weekday: "short", day: "numeric", month: "short", timeZone: "UTC",
 });
-const timeFormat = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
+// Delivery dates are plain calendar days, so `dayFormat` reads them as UTC to keep them from
+// shifting. A moment in time, like when something was sent, is shown in your own time zone.
+const momentFormat = new Intl.DateTimeFormat("en-GB", {
+  weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
+});
 
 function byId(id) {
   return document.getElementById(id);
@@ -504,13 +510,12 @@ function erpResult(proposal) {
 
 function sentAt(proposal) {
   if (!proposal.sent_at) return "—";
-  const sentTime = new Date(proposal.sent_at);
-  return `${dayFormat.format(sentTime)}, ${timeFormat.format(sentTime)}`;
+  return momentFormat.format(new Date(proposal.sent_at));
 }
 
 function approvedBy(proposal) {
   if (!proposal.approved_by) return "—";
-  return `${proposal.approved_by} · ${timeFormat.format(new Date(proposal.approved_at))}`;
+  return `${proposal.approved_by} · ${momentFormat.format(new Date(proposal.approved_at))}`;
 }
 
 function approveButton(proposalId) {

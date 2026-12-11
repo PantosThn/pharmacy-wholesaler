@@ -40,7 +40,7 @@ class Status(StrEnum):
 
 class SortBy(StrEnum):
     # Paging compares each row with the last one, and an empty value can't be compared.
-    # So these are columns that are never empty, except sent_at (see `empty_sent_at`).
+    # So these are columns that are never empty, except two dates (see `empty_date`).
     ID = "id"
     VENDOR_ID = "vendor_id"
     ITEM_ID = "item_id"
@@ -49,6 +49,7 @@ class SortBy(StrEnum):
     STATUS = "status"
     DELIVERY_ATTEMPTS = "delivery_attempts"
     SENT_AT = "sent_at"
+    APPROVED_AT = "approved_at"
     CREATED_AT = "created_at"
 
 
@@ -57,8 +58,12 @@ class SortOrder(StrEnum):
     DESC = "desc"
 
 
-def empty_sent_at(order: SortOrder) -> str:
-    """Stands in for the missing `sent_at` of a proposal that hasn't been sent.
+# Empty until the proposal is sent, or approved.
+DATES_THAT_CAN_BE_EMPTY = (SortBy.SENT_AT, SortBy.APPROVED_AT)
+
+
+def empty_date(order: SortOrder) -> str:
+    """Stands in for a missing date when sorting, e.g. the `sent_at` of an unsent proposal.
 
     Later than any date going up, earlier than any date going down: either way,
     the proposals without a date come last.
@@ -122,7 +127,10 @@ class PageCursor(BaseModel):
             return datetime.fromisoformat(self.last_value)
         if self.sort in (SortBy.QUANTITY, SortBy.DELIVERY_ATTEMPTS):
             return int(self.last_value)
-        if self.sort is SortBy.SENT_AT and self.last_value not in ("infinity", "-infinity"):
+        if self.sort in DATES_THAT_CAN_BE_EMPTY and self.last_value not in (
+            "infinity",
+            "-infinity",
+        ):
             datetime.fromisoformat(self.last_value)  # fails early if it isn't a date and time
         return self.last_value
 
@@ -231,9 +239,9 @@ async def list_proposals(
         params["search"] = contains_pattern(search.strip())
 
     column: sql.Composable = sql.Identifier(sort)  # safe: `sort` is always a SortBy value
-    if sort is SortBy.SENT_AT:
-        column = sql.SQL("COALESCE(sent_at, {}::timestamptz)").format(
-            sql.Literal(empty_sent_at(order))
+    if sort in DATES_THAT_CAN_BE_EMPTY:
+        column = sql.SQL("COALESCE({column}, {empty}::timestamptz)").format(
+            column=column, empty=sql.Literal(empty_date(order))
         )
     direction = sql.SQL("ASC" if order is SortOrder.ASC else "DESC")
 
@@ -260,8 +268,8 @@ async def list_proposals(
     if has_more:
         last_row = page[-1]
         last_value = getattr(last_row, sort)
-        if sort is SortBy.SENT_AT and last_value is None:
-            last_value = empty_sent_at(order)
+        if sort in DATES_THAT_CAN_BE_EMPTY and last_value is None:
+            last_value = empty_date(order)
         next_cursor = PageCursor(
             sort=sort, order=order, last_value=str(last_value), last_id=last_row.id
         ).encode()

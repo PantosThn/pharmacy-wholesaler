@@ -66,20 +66,20 @@ async def test_list_filters_by_vendor_and_status(client: AsyncClient) -> None:
 
 def sort_key(item: dict[str, Any], sort: str) -> tuple[Any, UUID]:
     value = item[sort]
-    if sort in ("created_at", "sent_at"):
+    if sort in ("created_at", "sent_at", "approved_at"):
         value = datetime.fromisoformat(value)
     return value, UUID(item["id"])  # the id breaks ties, like in the API
 
 
 def expected_order(rows: list[dict[str, Any]], sort: str, order: str) -> list[dict[str, Any]]:
     reverse = order == "desc"
-    if sort != "sent_at":
+    if sort not in ("sent_at", "approved_at"):
         return sorted(rows, key=lambda row: sort_key(row, sort), reverse=reverse)
-    # Proposals that haven't been sent have no date: they come last, in either direction.
-    sent = [row for row in rows if row["sent_at"] is not None]
-    unsent = [row for row in rows if row["sent_at"] is None]
-    by_date = sorted(sent, key=lambda row: sort_key(row, sort), reverse=reverse)
-    return by_date + sorted(unsent, key=lambda row: UUID(row["id"]), reverse=reverse)
+    # Proposals without that date come last, in either direction.
+    with_date = [row for row in rows if row[sort] is not None]
+    without_date = [row for row in rows if row[sort] is None]
+    by_date = sorted(with_date, key=lambda row: sort_key(row, sort), reverse=reverse)
+    return by_date + sorted(without_date, key=lambda row: UUID(row["id"]), reverse=reverse)
 
 
 @pytest.mark.parametrize(
@@ -93,6 +93,7 @@ def expected_order(rows: list[dict[str, Any]], sort: str, order: str) -> list[di
         "status",
         "delivery_attempts",
         "sent_at",
+        "approved_at",
         "created_at",
     ],
 )

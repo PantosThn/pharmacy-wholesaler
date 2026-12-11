@@ -110,7 +110,7 @@ The worker uses an autocommit connection and opens one explicit transaction per 
 
 ### Listing (keyset paging)
 
-Rows are ordered by `(sort column, id)` in the requested direction; `id` breaks ties, so every row has a unique position. The cursor carries the last row's sort value and id, plus the `sort` and `order` it was made for. The next page is the rows strictly after that position, so rows that change status on earlier pages cannot shift later pages. The service fetches `limit + 1` rows to know whether a next page exists. Sort columns are NOT NULL, so row comparison never drops rows. The one exception is `sent_at`, which is empty until a proposal is sent: it is compared as `COALESCE(sent_at, 'infinity')` going up and `'-infinity'` going down, so unsent proposals always come last.
+Rows are ordered by `(sort column, id)` in the requested direction; `id` breaks ties, so every row has a unique position. The cursor carries the last row's sort value and id, plus the `sort` and `order` it was made for. The next page is the rows strictly after that position, so rows that change status on earlier pages cannot shift later pages. The service fetches `limit + 1` rows to know whether a next page exists. Sort columns are NOT NULL, so row comparison never drops rows. The exceptions are `sent_at` and `approved_at`, which are empty until a proposal is sent or approved: each is compared as `COALESCE(column, 'infinity')` going up and `'-infinity'` going down, so proposals without the date always come last.
 
 ## Dependencies And Technologies
 
@@ -150,7 +150,7 @@ Every route requires `X-User-Id` (non-empty) and `X-User-Role` (`planner` or `vi
 | `vendor_id` | String | None | Exact match |
 | `status` | `pending`, `approved`, `sent`, `erp_rejected` | None | Exact match |
 | `search` | Text, up to 100 characters | None | Case-insensitive match on part of the `id`, `item_id` or `approved_by`. `%` and `_` count as plain text. Blank means no search |
-| `sort` | `id`, `vendor_id`, `item_id`, `quantity`, `delivery_date`, `status`, `delivery_attempts`, `sent_at`, `created_at` | `delivery_date` | Whitelist. Proposals that haven't been sent have no `sent_at`: they come last, in either direction |
+| `sort` | `id`, `vendor_id`, `item_id`, `quantity`, `delivery_date`, `status`, `delivery_attempts`, `sent_at`, `approved_at`, `created_at` | `delivery_date` | Whitelist. Proposals without a `sent_at` or `approved_at` come last, in either direction |
 | `order` | `asc`, `desc` | `asc` | |
 | `limit` | Integer | 50 | 1 to 200 |
 | `cursor` | Opaque string | None | From the previous `next_cursor`. 400 if malformed or made for another `sort`/`order` |
@@ -292,7 +292,7 @@ The brief asks for a backend only. The demo page exists so the scenarios can be 
 - A logo mark and favicon, drawn as inline SVG so the page needs no image files.
 - A role switch (planner or viewer) and a user-id field. These set the `X-User-Id` and `X-User-Role` headers, standing in for the gateway.
 - A search box (matches part of the id, item code or approver; it looks through every status), status tabs, a vendor filter, sort and order (also by clicking a column header: first click ascending, second descending, with an arrow), a rows-per-page choice (20, 50, 100 or 200), and previous/next buttons. Next uses `next_cursor`; previous goes back to a cursor the page already used.
-- A table of proposals, coloured by status, showing a short `id` (first 8 characters; clicking copies the full id, which is also the ERP `order_id` and appears in the worker log), `delivery_attempts`, `last_error`, `erp_reference`, `erp_rejection_reason` and when it was sent (`sent_at`).
+- A table of proposals, coloured by status, showing a short `id` (first 8 characters; clicking copies the full id, which is also the ERP `order_id` and appears in the worker log), `delivery_attempts`, `last_error`, `erp_reference`, `erp_rejection_reason` when it was sent (`sent_at`), and who approved it and when (clicking that header sorts by approval time). Moments in time are shown in the viewer's own time zone.
 - An Approve button per row. Results appear as pop-up notifications: a 422 shows the suggested `next_open_day` with a one-click "approve for that day", and a 409 shows who already approved.
 - Polling every 2 s, so `approved` visibly turns into `sent` or `erp_rejected`. A row flashes when its status changes.
 - A fake-ERP mode switch: normal, down or reject all.
