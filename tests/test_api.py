@@ -1,0 +1,256 @@
+"""The HTTP API, against a real PostgreSQL."""
+
+from datetime import date, datetime, timedelta
+from typing import Any
+from uuid import UUID, uuid4
+
+import httpx
+import pytest
+from httpx import AsyncClient
+
+from tests.data import TODAY, fetch_row, insert_proposal, set_calendar, upcoming_days
+
+pytestmark = pytest.mark.anyio
+
+PLANNER = {"X-User-Id": "maria", "X-User-Role": "planner"}
+OTHER_PLANNER = {"X-User-Id": "nikos", "X-User-Role": "planner"}
+VIEWER = {"X-User-Id": "director", "X-User-Role": "viewer"}
+NEXT_MONTH = upcoming_days(30)
+
+
+async def approve(
+    client: AsyncClient,
+    proposal_id: UUID | str,
+    headers: dict[str, str] = PLANNER,
+    delivery_date: date | None = None,
+) -> httpx.Response:
+    body = {"delivery_date": delivery_date.isoformat()} if delivery_date else None
+    return await client.post(f"/proposals/{proposal_id}/approve", headers=headers, json=body)
+
+
+async def read_all_pages(client: AsyncClient, params: dict[str, Any]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    while True:
+        page = (await client.get("/proposals", params=params, headers=VIEWER)).json()
+        rows += page["items"]
+        if page["next_cursor"] is None:
+            return rows
+        params = {**params, "cursor": page["next_cursor"]}
+
+
+async def test_requests_without_a_known_identity_get_401(client: AsyncClient) -> None:
+    assert (await client.get("/proposals")).status_code == 401
+    unknown_role = {"X-User-Id": "maria", "X-User-Role": "admin"}
+    assert (await client.get("/proposals", headers=unknown_role)).status_code == 401
+    assert (await client.post(f"/proposals/{uuid4()}/approve")).status_code == 401
+
+
+async def test_viewers_can_list_but_not_approve(client: AsyncClient) -> None:
+    set_calendar("VEN-01", open_days=NEXT_MONTH)
+    proposal_id = insert_proposal(NEXT_MONTH[0])
+
+    assert (await client.get("/proposals", headers=VIEWER)).status_code == 200
+    assert (await approve(client, proposal_id, headers=VIEWER)).status_code == 403
+    assert fetch_row(proposal_id)["status"] == "pending"
+
+
+async def test_list_filters_by_vendor_and_status(client: AsyncClient) -> None:
+    wanted = insert_proposal(NEXT_MONTH[0], vendor_id="VEN-01")
+    insert_proposal(NEXT_MONTH[0], vendor_id="VEN-02")
+    insert_proposal(NEXT_MONTH[0], vendor_id="VEN-01", approved=True)
+
+    params = {"vendor_id": "VEN-01", "status": "pending"}
+    response = await client.get("/proposals", params=params, headers=VIEWER)
+    assert [item["id"] for item in response.json()["items"]] == [str(wanted)]
+
+
+def sort_key(item: dict[str, Any], sort: str) -> tuple[Any, UUID]:
+    value = item[sort]
+    if sort == "created_at":
+        value = datetime.fromisoformat(value)
+    return value, UUID(item["id"])  # the id breaks ties, like in the API
+
+
+@pytest.mark.parametrize(
+    "sort", ["delivery_date", "created_at", "quantity", "vendor_id", "item_id"]
+)
+@pytest.mark.parametrize("order", ["asc", "desc"])
+async def test_paging_returns_every_row_once_in_order(
+    client: AsyncClient, sort: str, order: str
+) -> None:
+    for number in range(7):  # repeated values, so ties have to be broken by id
+        insert_proposal(
+            NEXT_MONTH[number % 3],
+            vendor_id=f"VEN-0{number % 2 + 1}",
+            item_id=f"ITM-{number % 4:05d}",
+            quantity=10 * (number % 3 + 1),
+        )
+
+    rows = await read_all_pages(client, {"sort": sort, "order": order, "limit": 3})
+
+    assert len(rows) == 7  # no row returned twice...
+    assert len({row["id"] for row in rows}) == 7  # ...and none missing
+    expected = sorted(rows, key=lambda row: sort_key(row, sort), reverse=order == "desc")
+    assert rows == expected
+
+
+async def test_approving_while_paging_skips_nothing(client: AsyncClient) -> None:
+    set_calendar("VEN-01", open_days=NEXT_MONTH)
+    pending_ids = {
+        str(insert_proposal(NEXT_MONTH[number % 20], item_id=f"ITM-{number:05d}"))
+        for number in range(120)
+    }
+
+    # Approve every row of each page before asking for the next one.
+    # With offset paging, every page after the first would skip 50 rows.
+    seen_ids = []
+    params: dict[str, Any] = {"status": "pending", "limit": 50}
+    while True:
+        page = (await client.get("/proposals", params=params, headers=PLANNER)).json()
+        for item in page["items"]:
+            seen_ids.append(item["id"])
+            assert (await approve(client, item["id"])).status_code == 202
+        if page["next_cursor"] is None:
+            break
+        params["cursor"] = page["next_cursor"]
+
+    assert sorted(seen_ids) == sorted(pending_ids)
+
+
+async def test_bad_cursors_get_400(client: AsyncClient) -> None:
+    for number in range(3):
+        insert_proposal(NEXT_MONTH[0], item_id=f"ITM-{number:05d}")
+
+    garbage = await client.get("/proposals", params={"cursor": "not-a-cursor"}, headers=VIEWER)
+    assert garbage.status_code == 400
+
+    first_page = (await client.get("/proposals", params={"limit": 1}, headers=VIEWER)).json()
+    other_sort = {"limit": 1, "sort": "quantity", "cursor": first_page["next_cursor"]}
+    assert (await client.get("/proposals", params=other_sort, headers=VIEWER)).status_code == 400
+
+
+@pytest.mark.parametrize(
+    "params",
+    [{"sort": "price"}, {"order": "sideways"}, {"status": "lost"}, {"limit": 0}, {"limit": 201}],
+)
+async def test_invalid_list_parameters_get_422(client: AsyncClient, params: dict[str, Any]) -> None:
+    assert (await client.get("/proposals", params=params, headers=VIEWER)).status_code == 422
+
+
+async def test_sql_in_parameters_is_just_text(client: AsyncClient) -> None:
+    proposal_id = insert_proposal(NEXT_MONTH[0])
+
+    sneaky_vendor = {"vendor_id": "VEN-01' OR '1'='1"}
+    response = await client.get("/proposals", params=sneaky_vendor, headers=VIEWER)
+    assert response.status_code == 200
+    assert response.json()["items"] == []
+
+    sneaky_sort = {"sort": "quantity; DROP TABLE order_proposals"}
+    assert (await client.get("/proposals", params=sneaky_sort, headers=VIEWER)).status_code == 422
+    assert fetch_row(proposal_id)["status"] == "pending"  # the table is still there
+
+    nul_byte = {"vendor_id": "VEN\x00"}  # PostgreSQL text can't hold it
+    assert (await client.get("/proposals", params=nul_byte, headers=VIEWER)).status_code == 400
+
+
+async def test_get_one_proposal(client: AsyncClient) -> None:
+    proposal_id = insert_proposal(NEXT_MONTH[0])
+
+    response = await client.get(f"/proposals/{proposal_id}", headers=VIEWER)
+    assert response.status_code == 200
+    assert response.json()["id"] == str(proposal_id)
+    assert (await client.get(f"/proposals/{uuid4()}", headers=VIEWER)).status_code == 404
+    assert (await client.get("/proposals/not-a-uuid", headers=VIEWER)).status_code == 422
+    assert (await approve(client, uuid4())).status_code == 404
+
+
+async def test_an_approval_is_saved_and_visible_right_away(client: AsyncClient) -> None:
+    set_calendar("VEN-01", open_days=NEXT_MONTH)
+    proposal_id = insert_proposal(NEXT_MONTH[2])
+
+    response = await approve(client, proposal_id)
+
+    assert response.status_code == 202
+    assert response.json()["status"] == "approved"
+    row = fetch_row(proposal_id)
+    assert row["status"] == "approved"
+    assert row["approved_by"] == "maria"
+    assert row["next_attempt_at"] is not None
+
+
+async def test_a_second_approval_is_a_conflict(client: AsyncClient) -> None:
+    set_calendar("VEN-01", open_days=NEXT_MONTH)
+    proposal_id = insert_proposal(NEXT_MONTH[2])
+
+    assert (await approve(client, proposal_id)).status_code == 202
+    response = await approve(client, proposal_id, headers=OTHER_PLANNER)
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == {
+        "code": "not_pending",
+        "status": "approved",
+        "approved_by": "maria",
+    }
+    assert fetch_row(proposal_id)["approved_by"] == "maria"
+
+
+async def test_a_closed_day_is_refused_with_the_next_open_day(client: AsyncClient) -> None:
+    closed_day, another_closed_day, open_day = upcoming_days(3)
+    set_calendar("VEN-01", open_days=[open_day], closed_days=[closed_day, another_closed_day])
+    proposal_id = insert_proposal(closed_day)
+
+    refused = await approve(client, proposal_id)
+    assert refused.status_code == 422
+    assert refused.json()["detail"] == {
+        "code": "delivery_date_not_open",
+        "delivery_date": closed_day.isoformat(),
+        "next_open_day": open_day.isoformat(),
+    }
+    assert fetch_row(proposal_id)["status"] == "pending"
+
+    accepted = await approve(client, proposal_id, delivery_date=open_day)
+    assert accepted.status_code == 202
+    assert fetch_row(proposal_id)["delivery_date"] == open_day
+
+
+async def test_a_past_date_gets_a_suggestion_from_tomorrow(client: AsyncClient) -> None:
+    yesterday = TODAY - timedelta(days=1)
+    tomorrow = TODAY + timedelta(days=1)
+    set_calendar("VEN-01", open_days=[yesterday, tomorrow])
+    proposal_id = insert_proposal(yesterday)
+
+    response = await approve(client, proposal_id)
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["next_open_day"] == tomorrow.isoformat()
+
+
+async def test_a_vendor_with_no_open_days_gets_no_suggestion(client: AsyncClient) -> None:
+    set_calendar("VEN-01", closed_days=NEXT_MONTH)
+    proposal_id = insert_proposal(NEXT_MONTH[0])
+
+    response = await approve(client, proposal_id)
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["next_open_day"] is None
+
+
+async def test_a_chosen_date_must_be_open_too(client: AsyncClient) -> None:
+    open_day, closed_day = upcoming_days(2)
+    set_calendar("VEN-01", open_days=[open_day], closed_days=[closed_day])
+    proposal_id = insert_proposal(open_day)
+
+    response = await approve(client, proposal_id, delivery_date=closed_day)
+
+    assert response.status_code == 422
+    assert fetch_row(proposal_id)["delivery_date"] == open_day
+
+
+async def test_a_malformed_date_gets_fastapis_422(client: AsyncClient) -> None:
+    proposal_id = insert_proposal(NEXT_MONTH[0])
+    body = {"delivery_date": "next tuesday"}
+
+    response = await client.post(f"/proposals/{proposal_id}/approve", headers=PLANNER, json=body)
+
+    assert response.status_code == 422
+    assert isinstance(response.json()["detail"], list)  # FastAPI's own validation error

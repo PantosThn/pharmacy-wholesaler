@@ -1,0 +1,54 @@
+# Shared settings for the three services that run our code.
+x-app: &app
+  build: .
+  image: pharmacy-wholesaler
+  environment:
+    DATABASE_URL: postgresql://app:app@db:5432/app
+    TEST_DATABASE_URL: postgresql://app:app@db:5432/app_test
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app # dev-only password
+      POSTGRES_DB: app
+    ports:
+      - "127.0.0.1:5432:5432" # this machine only: the dev password is weak
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      # Checks over TCP on purpose: on first start the image runs a temporary
+      # server that only listens on the Unix socket.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "app", "-d", "app"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  seed:
+    <<: *app
+    command: ["python", "-m", "app.seed"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *app
+    ports:
+      - "127.0.0.1:8000:8000" # this machine only: the API trusts its identity headers
+    restart: unless-stopped
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+
+  worker:
+    <<: *app
+    command: ["python", "-m", "app.worker"]
+    init: true # lets `docker compose stop` end the worker right away
+    restart: unless-stopped
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+
+volumes:
+  postgres-data:

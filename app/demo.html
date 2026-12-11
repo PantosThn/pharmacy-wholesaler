@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Order proposals (demo)</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 24px; color: #222; }
+  .controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-bottom: 12px; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #555; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #eee; }
+  .status { padding: 2px 8px; border-radius: 10px; font-size: 12px; }
+  .pending { background: #e8eaff; }
+  .approved { background: #fff3c4; }
+  .sent { background: #d9f5dd; }
+  .erp_rejected { background: #fddcdc; }
+  #message { min-height: 28px; margin: 8px 0; }
+  #message.problem { color: #b00020; }
+</style>
+</head>
+<body>
+<h1>Order proposals</h1>
+<p>Demo page, not part of the brief. It calls the real API, the same way the planners' UI would.</p>
+
+<div class="controls">
+  <label>User id <input id="user-id" value="maria"></label>
+  <label>Role
+    <select id="role">
+      <option value="planner">planner</option>
+      <option value="viewer">viewer</option>
+    </select>
+  </label>
+  <label>Vendor
+    <select id="vendor">
+      <option value="">all</option>
+      <option>VEN-01</option><option>VEN-02</option><option>VEN-03</option><option>VEN-04</option>
+      <option>VEN-05</option><option>VEN-06</option><option>VEN-07</option><option>VEN-08</option>
+    </select>
+  </label>
+  <label>Status
+    <select id="status">
+      <option value="">all</option>
+      <option selected>pending</option>
+      <option>approved</option>
+      <option>sent</option>
+      <option>erp_rejected</option>
+    </select>
+  </label>
+  <label>Sort by
+    <select id="sort">
+      <option>delivery_date</option>
+      <option>created_at</option>
+      <option>quantity</option>
+      <option>vendor_id</option>
+      <option>item_id</option>
+    </select>
+  </label>
+  <label>Order
+    <select id="order">
+      <option>asc</option>
+      <option>desc</option>
+    </select>
+  </label>
+  <button id="first-page">First page</button>
+  <button id="next-page">Next page</button>
+  <label>Fake ERP
+    <select id="erp-mode">
+      <option value="normal">normal</option>
+      <option value="down">down</option>
+      <option value="reject_all">rejects everything</option>
+    </select>
+  </label>
+</div>
+
+<div id="message"></div>
+
+<table>
+  <thead>
+    <tr>
+      <th>Vendor</th><th>Item</th><th>Quantity</th><th>Delivery date</th><th>Status</th>
+      <th>Attempts</th><th>ERP result</th><th>Approved by</th><th></th>
+    </tr>
+  </thead>
+  <tbody id="rows"></tbody>
+</table>
+
+<script>
+let pageCursor = null;  // cursor of the page on screen; null means the first page
+let nextCursor = null;  // cursor of the page after it, if there is one
+
+function field(id) {
+  return document.getElementById(id);
+}
+
+function apiHeaders() {
+  // In production the auth gateway sets these. Here the form does.
+  return {
+    "Content-Type": "application/json",
+    "X-User-Id": field("user-id").value,
+    "X-User-Role": field("role").value,
+  };
+}
+
+function showMessage(text, isProblem = false) {
+  field("message").textContent = text;
+  field("message").className = isProblem ? "problem" : "";
+}
+
+async function loadPage() {
+  const params = new URLSearchParams({ sort: field("sort").value, order: field("order").value, limit: "20" });
+  if (field("vendor").value) params.set("vendor_id", field("vendor").value);
+  if (field("status").value) params.set("status", field("status").value);
+  if (pageCursor) params.set("cursor", pageCursor);
+
+  const response = await fetch(`/proposals?${params}`, { headers: apiHeaders() });
+  if (!response.ok) {
+    showMessage(`Could not load proposals (HTTP ${response.status}).`, true);
+    return;
+  }
+  const page = await response.json();
+  nextCursor = page.next_cursor;
+  field("next-page").disabled = !nextCursor;
+  showRows(page.items);
+}
+
+function addCell(row, text) {
+  const cell = row.insertCell();
+  cell.textContent = text ?? "";
+  return cell;
+}
+
+function showRows(proposals) {
+  const tableBody = field("rows");
+  tableBody.innerHTML = "";
+  for (const proposal of proposals) {
+    const row = tableBody.insertRow();
+    addCell(row, proposal.vendor_id);
+    addCell(row, proposal.item_id);
+    addCell(row, proposal.quantity);
+    addCell(row, proposal.delivery_date);
+
+    const statusBadge = document.createElement("span");
+    statusBadge.className = `status ${proposal.status}`;
+    statusBadge.textContent = proposal.status;
+    addCell(row, "").appendChild(statusBadge);
+
+    addCell(row, proposal.delivery_attempts);
+    addCell(row, proposal.erp_reference || proposal.erp_rejection_reason || proposal.last_error);
+    addCell(row, proposal.approved_by);
+
+    const actionCell = addCell(row, "");
+    if (proposal.status === "pending") {
+      const approveButton = document.createElement("button");
+      approveButton.textContent = "Approve";
+      approveButton.onclick = () => approve(proposal.id);
+      actionCell.appendChild(approveButton);
+    }
+  }
+}
+
+async function approve(proposalId, deliveryDate = null) {
+  const response = await fetch(`/proposals/${proposalId}/approve`, {
+    method: "POST",
+    headers: apiHeaders(),
+    body: deliveryDate ? JSON.stringify({ delivery_date: deliveryDate }) : null,
+  });
+  const answer = await response.json();
+
+  if (response.status === 202) {
+    showMessage(`Approved for delivery on ${answer.delivery_date}. The worker is sending it to the ERP.`);
+  } else if (response.status === 403) {
+    showMessage("Viewers can't approve proposals.", true);
+  } else if (response.status === 409) {
+    showMessage(`Not pending any more: ${answer.detail.status}, approved by ${answer.detail.approved_by}.`, true);
+  } else if (response.status === 422 && answer.detail.code === "delivery_date_not_open") {
+    offerNextOpenDay(proposalId, answer.detail);
+  } else {
+    showMessage(`Unexpected answer (HTTP ${response.status}): ${JSON.stringify(answer.detail)}`, true);
+  }
+  await loadPage();
+}
+
+function offerNextOpenDay(proposalId, detail) {
+  if (!detail.next_open_day) {
+    showMessage(`The vendor can't deliver on ${detail.delivery_date} and has no open day in its calendar.`, true);
+    return;
+  }
+  showMessage(`The vendor can't deliver on ${detail.delivery_date}. Next open day: ${detail.next_open_day}. `, true);
+  const approveButton = document.createElement("button");
+  approveButton.textContent = `Approve for ${detail.next_open_day}`;
+  approveButton.onclick = () => approve(proposalId, detail.next_open_day);
+  field("message").appendChild(approveButton);
+}
+
+async function loadErpMode() {
+  const response = await fetch("/demo/erp-mode");
+  field("erp-mode").value = (await response.json()).mode;
+}
+
+async function saveErpMode() {
+  await fetch("/demo/erp-mode", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mode: field("erp-mode").value }),
+  });
+  showMessage(`The fake ERP is now: ${field("erp-mode").selectedOptions[0].text}.`);
+}
+
+for (const filterId of ["vendor", "status", "sort", "order"]) {
+  field(filterId).onchange = () => { pageCursor = null; loadPage(); };
+}
+field("first-page").onclick = () => { pageCursor = null; loadPage(); };
+field("next-page").onclick = () => { pageCursor = nextCursor; loadPage(); };
+field("erp-mode").onchange = saveErpMode;
+
+loadErpMode();
+loadPage();
+setInterval(loadPage, 2000);  // so you can watch approved rows turn into sent or erp_rejected
+</script>
+</body>
+</html>

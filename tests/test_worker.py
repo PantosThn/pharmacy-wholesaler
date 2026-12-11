@@ -1,0 +1,130 @@
+"""The worker, against a real PostgreSQL and a scripted fake ERP."""
+
+from typing import Any
+
+import psycopg
+import pytest
+
+from app.erp import ErpOrder, ErpReceipt, FakeErpClient, Outcome
+from app.worker import backoff_seconds, deliver_one
+from tests.data import fetch_row, insert_proposal, make_due, upcoming_days
+
+pytestmark = pytest.mark.anyio
+
+Connection = psycopg.AsyncConnection[Any]
+NEXT_WEEK = upcoming_days(7)[-1]
+
+
+async def test_a_receipt_marks_the_proposal_sent(connection: Connection) -> None:
+    proposal_id = insert_proposal(NEXT_WEEK, approved=True)
+    erp = FakeErpClient()
+
+    assert await deliver_one(connection, erp) is True
+
+    row = fetch_row(proposal_id)
+    assert row["status"] == "sent"
+    assert row["delivery_attempts"] == 1
+    assert row["erp_reference"] == erp.created_orders[str(proposal_id)].erp_reference
+    assert erp.received_order_ids == [str(proposal_id)]  # the order id is the proposal id
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        Outcome.UNAVAILABLE,
+        Outcome.TIMEOUT_BEFORE_PROCESSING,
+        Outcome.TIMEOUT_AFTER_PROCESSING,  # the ERP created the order, but the reply got lost
+        RuntimeError("something nobody expected"),
+    ],
+    ids=["unavailable", "timeout_before_processing", "timeout_after_processing", "unexpected"],
+)
+async def test_failures_are_retried_with_the_same_order_and_never_duplicated(
+    connection: Connection, failure: Outcome | Exception
+) -> None:
+    proposal_id = insert_proposal(NEXT_WEEK, approved=True)
+    erp = FakeErpClient(script=[failure])
+
+    await deliver_one(connection, erp)
+    row = fetch_row(proposal_id)
+    assert row["status"] == "approved"
+    assert row["delivery_attempts"] == 1
+    assert row["last_error"]
+    assert await deliver_one(connection, erp) is False  # still waiting for its backoff
+
+    make_due(proposal_id)
+    assert await deliver_one(connection, erp) is True
+
+    row = fetch_row(proposal_id)
+    assert row["status"] == "sent"
+    assert row["delivery_attempts"] == 2
+    assert row["last_error"] is None
+    assert erp.received_order_ids == [str(proposal_id), str(proposal_id)]
+    assert row["erp_reference"] == "ERP-000001"  # the ERP's first order, never a second one
+
+
+async def test_a_rejection_is_final(connection: Connection) -> None:
+    proposal_id = insert_proposal(NEXT_WEEK, approved=True)
+    erp = FakeErpClient(script=[Outcome.REJECT])
+
+    await deliver_one(connection, erp)
+
+    row = fetch_row(proposal_id)
+    assert row["status"] == "erp_rejected"
+    assert row["erp_rejection_reason"] == "item is blocked for this vendor"
+    assert row["delivery_attempts"] == 1
+    assert await deliver_one(connection, erp) is False
+    assert len(erp.received_order_ids) == 1
+
+
+async def test_an_erp_call_that_hangs_counts_as_a_timeout(connection: Connection) -> None:
+    proposal_id = insert_proposal(NEXT_WEEK, approved=True)
+    slow_erp = FakeErpClient(latency_seconds=1)
+
+    await deliver_one(connection, slow_erp, deadline_seconds=0.05)
+
+    row = fetch_row(proposal_id)
+    assert row["status"] == "approved"
+    assert row["delivery_attempts"] == 1
+    assert row["last_error"].startswith("TimeoutError")
+    assert await deliver_one(connection, slow_erp) is False  # still waiting for its backoff
+
+
+class ErpWithoutReference:
+    """Answers with a receipt that has no reference. The database refuses to save a
+    `sent` row without one, so recording the outcome fails."""
+
+    async def send_order(self, order: ErpOrder) -> ErpReceipt:
+        return ErpReceipt(None)  # type: ignore[arg-type]  # deliberately broken
+
+
+async def test_a_failure_to_record_the_outcome_does_not_block_the_queue(
+    connection: Connection,
+) -> None:
+    proposal_id = insert_proposal(NEXT_WEEK, approved=True)
+
+    assert await deliver_one(connection, ErpWithoutReference()) is True
+
+    row = fetch_row(proposal_id)
+    assert row["status"] == "approved"
+    assert row["delivery_attempts"] == 1
+    assert "erp_reference_matches_status" in row["last_error"]
+    # It waits for its backoff instead of being re-sent on every poll.
+    assert await deliver_one(connection, ErpWithoutReference()) is False
+
+
+async def test_a_proposal_approved_after_an_empty_poll_is_picked_up(
+    connection: Connection,
+) -> None:
+    erp = FakeErpClient()
+    assert await deliver_one(connection, erp) is False
+
+    proposal_id = insert_proposal(NEXT_WEEK, approved=True)
+
+    assert await deliver_one(connection, erp) is True
+    assert fetch_row(proposal_id)["status"] == "sent"
+
+
+def test_backoff_doubles_and_stops_at_five_minutes() -> None:
+    assert [backoff_seconds(attempt) for attempt in [1, 2, 3, 8]] == [2, 4, 8, 256]
+    assert backoff_seconds(9) == 300
+    assert backoff_seconds(10_000) == 300
