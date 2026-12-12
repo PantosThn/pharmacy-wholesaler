@@ -88,6 +88,10 @@ class Proposal:
     next_attempt_at: datetime | None = None
     last_error: str | None = None
     sent_at: datetime | None = None
+    stock_on_hand: int | None = None
+    daily_sales: int | None = None
+    on_order: int | None = None
+    on_order_arrives: date | None = None
 
 
 Calendar = dict[date, bool]
@@ -231,17 +235,41 @@ INSERT_CALENDAR_DAY = """
     VALUES (%(vendor_id)s, %(calendar_date)s, %(is_open)s)
 """
 
+
+def add_stock_figures(proposals: list[Proposal]) -> None:
+    """Record what the batch saw: stock, sales per day, and units already on order.
+
+    The order covers one to three weeks of sales, and the stock lasts roughly until
+    the delivery: sometimes a bit longer, sometimes it runs out first. About four in
+    ten items also have an earlier order on its way, arriving before or after this one.
+    """
+    rng = random.Random(RANDOM_SEED + 1)  # its own generator, so the other rows don't change
+    for proposal in proposals:
+        days_until_delivery = max((proposal.delivery_date - proposal.created_at.date()).days, 1)
+        proposal.daily_sales = max(1, round(proposal.quantity / rng.randint(7, 21)))
+        proposal.stock_on_hand = round(
+            proposal.daily_sales * days_until_delivery * rng.uniform(0.3, 1.5)
+        )
+        proposal.on_order = 0
+        if rng.random() < 0.4:
+            proposal.on_order = proposal.daily_sales * rng.randint(3, 10)
+            arrives_in_days = rng.randint(1, days_until_delivery + 5)
+            proposal.on_order_arrives = proposal.created_at.date() + timedelta(days=arrives_in_days)
+
+
 INSERT_PROPOSAL = """
     INSERT INTO order_proposals (
         id, vendor_id, item_id, quantity, delivery_date, created_at, status,
         approved_by, approved_at, erp_reference, erp_rejection_reason,
-        delivery_attempts, next_attempt_at, last_error, sent_at
+        delivery_attempts, next_attempt_at, last_error, sent_at, stock_on_hand, daily_sales,
+        on_order, on_order_arrives
     )
     VALUES (
         %(id)s, %(vendor_id)s, %(item_id)s, %(quantity)s, %(delivery_date)s, %(created_at)s,
         %(status)s, %(approved_by)s, %(approved_at)s, %(erp_reference)s,
         %(erp_rejection_reason)s, %(delivery_attempts)s, %(next_attempt_at)s,
-        %(last_error)s, %(sent_at)s
+        %(last_error)s, %(sent_at)s, %(stock_on_hand)s, %(daily_sales)s,
+        %(on_order)s, %(on_order_arrives)s
     )
 """
 
@@ -251,6 +279,7 @@ def seed(connection: psycopg.Connection[Any], today: date) -> None:
     calendars = build_calendars(rng, today)
     items = build_items(rng)
     proposals = build_proposals(rng, today, items, calendars)
+    add_stock_figures(proposals)
 
     calendar_rows = [
         {"vendor_id": vendor_id, "calendar_date": day, "is_open": is_open}

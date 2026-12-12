@@ -36,7 +36,7 @@ One proposal is one ERP order: one vendor, one item, one quantity, one delivery 
 
 | Source | Owner/System | Grain | Refresh | Access | Notes |
 |---|---|---|---|---|---|
-| `order_proposals` | Nightly batch (here: `seed.py`) | Proposal | Inserted nightly; status updated by this service | Read/write | Starts `pending` |
+| `order_proposals` | Nightly batch (here: `seed.py`) | Proposal | Inserted nightly; status updated by this service | Read/write | Starts `pending`. Also carries the batch's stock figures: stock on hand, daily sales, units on order and their arrival date |
 | `vendor_calendar` | Unknown (Open Question 5) | Vendor × date | Assumed static during a day | Read | `is_open` = vendor delivers that day; a missing row counts as closed |
 | Caller identity | Upstream auth gateway | Request | Per request | `X-User-Id`, `X-User-Role` headers | Roles: `planner`, `viewer` |
 | ERP | ERP team (here: `FakeErpClient`) | Order | Per call | `ErpClient.send_order` | Receipt, rejection, unavailable, timeout |
@@ -55,6 +55,13 @@ One proposal is one ERP order: one vendor, one item, one quantity, one delivery 
 | VEN-08 | Mon–Sat |
 
 **Calendar.** One row per vendor per date from today − 7 to today + 119 (127 days, 1,016 rows). A day is closed when it is not a delivery weekday for that vendor, a fixed holiday (1 Jan, 1 May, 25 Dec, 26 Dec), or one of 3 random closure days per vendor (stock-take).
+
+**Stock figures.** For each proposal, the seed records what the batch saw:
+- **Daily sales:** the quantity divided by 7 to 21 days. Each order covers one to three weeks.
+- **Stock on hand:** enough for 0.3 to 1.5 times the days until delivery, so some proposals run out first.
+- **On order:** about 40 % of items have earlier orders, arriving 1 to (days until delivery + 5) days after the batch.
+
+A separate random generator keeps every other seeded value unchanged.
 
 **Items.** 2,500 items, `ITM-00001` to `ITM-02500`. Each is supplied by exactly one vendor and sold in one fixed pack size from {1, 5, 10, 12, 20, 24, 50, 100}.
 
@@ -180,7 +187,8 @@ Ranked by how much the answer would change the design. No product owner, ERP tea
    - If wrong: add a lead-time column and a business timezone. Low cost.
 6. **Planners: do they need the ERP reference immediately after approving?** Assumed no (A3).
    - If wrong: try one send inline and fall back to the worker. That means two send paths, both under the row lock. Medium cost.
-7. **Product owner: may any planner approve any proposal, and do large orders need a second approver?** Assumed: any planner may approve any proposal, with no second approver.
+7. **Planners: what do they need next to each proposal to decide, and where do stock and incoming orders come from?** Assumed: the batch sends a snapshot (stock, daily sales, units on order and their arrival). If wrong: live numbers mean reading the ERP or warehouse system from the API. Medium cost.
+8. **Product owner: may any planner approve any proposal, and do large orders need a second approver?** Assumed: any planner may approve any proposal, with no second approver.
    - If wrong: scope planners to vendors and add an approval-count rule. Low to medium cost.
 
 ## Risks And Failure Modes

@@ -66,7 +66,20 @@ refresh.
 **If wrong:** Approve would try one send inline and fall back to the worker. That means two send
 paths, both of which must hold the row lock. Medium cost.
 
-### Q7. Product owner: may any planner approve any proposal? Do large orders need a second approver?
+### Q7. Planners: what do you need next to each proposal to decide? Where do stock and incoming orders come from?
+
+**Assumed:** With each proposal, the night batch sends what it saw:
+- units in stock,
+- average units sold per day,
+- units ordered earlier that haven't arrived yet, and when they arrive.
+
+The screen shows how many days the stock lasts. It shows it in red when the shelf will be empty before this delivery arrives, taking the earlier order into account. These are last night's numbers, not live ones.
+
+**If wrong:**
+- **Planners need live numbers.** The API must read stock and open orders from the ERP or warehouse system whenever it shows the list. That is a new connection to another system, with its own failures and caching. Medium cost.
+- **The batch can't send them.** The columns stay empty and the screen shows a dash. Nothing breaks.
+
+### Q8. Product owner: may any planner approve any proposal? Do large orders need a second approver?
 
 **Assumed:** Any planner can approve anything, with one approval.
 

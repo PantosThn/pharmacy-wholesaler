@@ -173,7 +173,7 @@ Response 200: `{"items": [Proposal], "next_cursor": string or null}`. An invalid
 
 Clients tell the two kinds of 422 apart by `detail.code`.
 
-`Proposal` fields: `id`, `vendor_id`, `item_id`, `quantity`, `delivery_date`, `status`, `approved_by`, `approved_at`, `created_at`, `erp_reference`, `erp_rejection_reason`, `delivery_attempts`, `last_error`, `next_attempt_at`, `sent_at`.
+`Proposal` fields: `id`, `vendor_id`, `item_id`, `quantity`, `delivery_date`, `status`, `approved_by`, `approved_at`, `created_at`, `erp_reference`, `erp_rejection_reason`, `delivery_attempts`, `last_error`, `next_attempt_at`, `sent_at`, `stock_on_hand`, `daily_sales`, `on_order`, `on_order_arrives`.
 
 ### ERP client
 
@@ -229,6 +229,10 @@ Everything else is a named constant: poll interval, safety deadline, backoff cap
 | `next_attempt_at` | `timestamptz` null | When the worker may try next |
 | `last_error` | `text` null | Last transient failure |
 | `sent_at` | `timestamptz` null | When the receipt was recorded |
+| `stock_on_hand` | `integer` null, ≥ 0 | From the night batch: units in the warehouse |
+| `daily_sales` | `integer` null, ≥ 0 | From the night batch: average units sold per day |
+| `on_order` | `integer` null, ≥ 0 | From the night batch: units ordered earlier, not arrived yet |
+| `on_order_arrives` | `date` null | From the night batch: when the next of those units arrive |
 
 Constraints:
 - `id` defaults to `gen_random_uuid()` and `created_at` to `now()`.
@@ -247,7 +251,7 @@ At a few thousand rows PostgreSQL may still choose sequential scans; re-check wi
 
 `fake_erp_mode` (demo extra): a single row with `mode` set to `normal`, `down` or `reject_all`, defaulting to `normal`. A CHECK on the primary key keeps it to one row.
 
-Migrations: `schema.sql` uses `IF NOT EXISTS`. Only the seed step applies it, so api and worker never race on DDL. Retention: none.
+Migrations: `schema.sql` uses `IF NOT EXISTS`. Columns added later use `ALTER TABLE … ADD COLUMN IF NOT EXISTS`, so a database created earlier picks them up on the next seed run. Only the seed step applies it, so api and worker never race on DDL. Retention: none.
 
 ## Pipeline Orchestration
 
@@ -292,6 +296,7 @@ The brief asks for a backend only. The demo page exists so the scenarios can be 
 - A logo mark and favicon, drawn as inline SVG so the page needs no image files.
 - A role switch (planner or viewer) and a user-id field. These set the `X-User-Id` and `X-User-Role` headers, standing in for the gateway.
 - A search box (matches part of the id, item code or approver; it looks through every status), status tabs, a vendor filter, sort and order (also by clicking a column header: first click ascending, second descending, with an arrow), a rows-per-page choice (20, 50, 100 or 200), and previous/next buttons. Next uses `next_cursor`; previous goes back to a cursor the page already used.
+- Stock figures for each proposal: units in stock and how many days they last, and units on order with their arrival day. The stock turns red when the shelf will be empty before this delivery arrives, counting an earlier order that arrives first.
 - A table of proposals, coloured by status, showing a short `id` (first 8 characters; clicking copies the full id, which is also the ERP `order_id` and appears in the worker log), `delivery_attempts`, `last_error`, `erp_reference`, `erp_rejection_reason` when it was sent (`sent_at`), and who approved it and when (clicking that header sorts by approval time). Moments in time are shown in the viewer's own time zone.
 - An Approve button per row. Results appear as pop-up notifications: a 422 shows the suggested `next_open_day` with a one-click "approve for that day", and a 409 shows who already approved.
 - Polling every 2 s, so `approved` visibly turns into `sent` or `erp_rejected`. A row flashes when its status changes.

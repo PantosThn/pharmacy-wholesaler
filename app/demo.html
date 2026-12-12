@@ -99,6 +99,7 @@
   .code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
   .muted { color: var(--muted); }
   .copyable { cursor: pointer; color: var(--primary); }
+  .runs-out { color: var(--red); font-weight: 600; }
   .erp-result { display: inline-block; max-width: 280px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
   .result-sent { color: var(--green); }
   .result-rejected { color: var(--red); }
@@ -242,6 +243,8 @@
             <th data-sort="item_id">Item<span class="arrow"></span></th>
             <th data-sort="quantity" class="number">Quantity<span class="arrow"></span></th>
             <th data-sort="delivery_date">Delivery<span class="arrow"></span></th>
+            <th class="number" title="Units in the warehouse when the batch ran, and how many days they last at the usual sales">In stock</th>
+            <th class="number" title="Units ordered earlier that haven't arrived yet, and when the next of them arrive">On order</th>
             <th data-sort="status">Status<span class="arrow"></span></th>
             <th data-sort="delivery_attempts" class="number">Attempts<span class="arrow"></span></th>
             <th>ERP result</th>
@@ -427,7 +430,7 @@ function showRows(proposals) {
   tableBody.replaceChildren();
   if (proposals.length === 0) {
     const emptyCell = tableBody.insertRow().insertCell();
-    emptyCell.colSpan = 11;
+    emptyCell.colSpan = 13;
     emptyCell.className = "empty";
     emptyCell.textContent = "No proposals match these filters.";
     return;
@@ -450,6 +453,8 @@ function proposalRow(proposal) {
   addCell(row, proposal.item_id, "code");
   addCell(row, proposal.quantity.toLocaleString("en-GB"), "number");
   addCell(row, formatDay(proposal.delivery_date));
+  addStockCell(row, proposal);
+  addOnOrderCell(row, proposal);
   addCell(row).appendChild(statusPill(proposal.status));
   addCell(row, proposal.delivery_attempts || "—", "number muted");
   addCell(row).appendChild(erpResult(proposal));
@@ -479,6 +484,55 @@ function addIdCell(row, proposalId) {
     navigator.clipboard.writeText(proposalId);
     showToast(`Copied the full id: ${proposalId}`);
   };
+}
+
+function addStockCell(row, proposal) {
+  // The night batch's numbers: units in the warehouse, and how many sell per day.
+  if (proposal.stock_on_hand === null || !proposal.daily_sales) {
+    addCell(row, "—", "number muted");
+    return;
+  }
+  const daysLeft = Math.floor(proposal.stock_on_hand / proposal.daily_sales);
+  const days = daysLeft === 1 ? "day" : "days";
+  const text = `${proposal.stock_on_hand.toLocaleString("en-GB")} · ${daysLeft} ${days}`;
+  const cell = addCell(row, text, "number");
+  cell.title = `${proposal.stock_on_hand} in stock, about ${proposal.daily_sales} sold per day`;
+  if (runsOutBeforeDelivery(proposal)) {
+    cell.classList.add("runs-out");
+    cell.title += ". The shelf will be empty before this delivery arrives.";
+  }
+}
+
+function addOnOrderCell(row, proposal) {
+  if (!proposal.on_order) {
+    addCell(row, "—", "number muted");
+    return;
+  }
+  const text = `${proposal.on_order.toLocaleString("en-GB")} · ${formatDay(proposal.on_order_arrives)}`;
+  const cell = addCell(row, text, "number");
+  cell.title = `${proposal.on_order} units ordered earlier, arriving ${formatDay(proposal.on_order_arrives)}`;
+}
+
+function runsOutBeforeDelivery(proposal) {
+  const stockLastsDays = proposal.stock_on_hand / proposal.daily_sales;
+  const thisDeliveryIn = daysUntil(proposal.delivery_date);
+  const earlierOrderIn = proposal.on_order ? daysUntil(proposal.on_order_arrives) : null;
+
+  // No earlier order arrives first: only the current stock has to last.
+  if (earlierOrderIn === null || earlierOrderIn >= thisDeliveryIn) {
+    return stockLastsDays < thisDeliveryIn;
+  }
+  // An earlier order arrives first. The shelf is empty if the stock runs out before it
+  // arrives, or if stock and that order together run out before this delivery.
+  if (stockLastsDays < earlierOrderIn) return true;
+  const togetherLastDays = (proposal.stock_on_hand + proposal.on_order) / proposal.daily_sales;
+  return togetherLastDays < thisDeliveryIn;
+}
+
+function daysUntil(isoDate) {
+  const now = new Date();
+  const todayAtMidnight = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((Date.parse(`${isoDate}T00:00:00Z`) - todayAtMidnight) / 86_400_000);
 }
 
 function statusPill(status) {

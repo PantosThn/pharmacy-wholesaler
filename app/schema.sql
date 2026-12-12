@@ -37,6 +37,16 @@ CREATE TABLE IF NOT EXISTS order_proposals (
     CONSTRAINT rejection_matches_status CHECK ((status = 'erp_rejected') = (erp_rejection_reason IS NOT NULL))
 );
 
+-- Added after the first version. ALTER ... IF NOT EXISTS also updates a database
+-- created before, so an existing volume keeps working.
+-- The night batch's numbers behind each proposal, taken when it wrote the proposal.
+-- Empty if the batch didn't send them.
+ALTER TABLE order_proposals
+    ADD COLUMN IF NOT EXISTS stock_on_hand integer CHECK (stock_on_hand >= 0), -- units in the warehouse
+    ADD COLUMN IF NOT EXISTS daily_sales integer CHECK (daily_sales >= 0), -- average units sold per day
+    ADD COLUMN IF NOT EXISTS on_order integer CHECK (on_order >= 0), -- ordered earlier, not arrived yet
+    ADD COLUMN IF NOT EXISTS on_order_arrives date; -- when the next of those units arrive
+
 -- The worker looks for approved proposals that are due.
 CREATE INDEX IF NOT EXISTS order_proposals_due_for_delivery
     ON order_proposals (next_attempt_at) WHERE status = 'approved';

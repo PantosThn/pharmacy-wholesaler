@@ -87,6 +87,10 @@ class Proposal(BaseModel):
     last_error: str | None
     next_attempt_at: datetime | None
     sent_at: datetime | None
+    stock_on_hand: int | None  # from the night batch: units in the warehouse
+    daily_sales: int | None  # from the night batch: average units sold per day
+    on_order: int | None  # from the night batch: units ordered earlier, not arrived yet
+    on_order_arrives: date | None  # when the next of those units arrive
 
 
 class ProposalPage(BaseModel):

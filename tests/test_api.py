@@ -203,6 +203,11 @@ async def test_get_one_proposal(client: AsyncClient) -> None:
     response = await client.get(f"/proposals/{proposal_id}", headers=VIEWER)
     assert response.status_code == 200
     assert response.json()["id"] == str(proposal_id)
+    # This proposal came without the batch's stock numbers: they are simply empty.
+    assert response.json()["stock_on_hand"] is None
+    assert response.json()["daily_sales"] is None
+    assert response.json()["on_order"] is None
+    assert response.json()["on_order_arrives"] is None
     assert (await client.get(f"/proposals/{uuid4()}", headers=VIEWER)).status_code == 404
     assert (await client.get("/proposals/not-a-uuid", headers=VIEWER)).status_code == 422
     assert (await approve(client, uuid4())).status_code == 404

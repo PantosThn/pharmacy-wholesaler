@@ -102,6 +102,30 @@ def test_the_seed_is_realistic_and_repeatable(database: None) -> None:
         assert items_with_two_pending == []
         assert timestamps_out_of_order == []
 
+        stock = connection.execute(
+            "SELECT count(*) FILTER (WHERE stock_on_hand IS NULL OR daily_sales IS NULL),"
+            " min(daily_sales),"
+            " count(*) FILTER (WHERE stock_on_hand < daily_sales * (delivery_date - current_date))"
+            " FROM order_proposals WHERE status = 'pending'"
+        ).fetchone()
+        assert stock is not None
+        missing_figures, lowest_daily_sales, runs_out_before_delivery = stock
+        assert missing_figures == 0  # the batch sent its numbers for every proposal
+        assert lowest_daily_sales >= 1
+        assert runs_out_before_delivery > 0  # some are urgent, so the warning has something to show
+
+        on_order = connection.execute(
+            "SELECT count(*) FILTER (WHERE on_order > 0),"
+            " count(*) FILTER (WHERE on_order > 0 AND on_order_arrives IS NULL),"
+            " count(*) FILTER (WHERE on_order IS NULL)"
+            " FROM order_proposals"
+        ).fetchone()
+        assert on_order is not None
+        with_earlier_order, without_arrival_date, missing = on_order
+        assert 600 <= with_earlier_order <= 1000  # about four in ten of 2,000
+        assert without_arrival_date == 0  # units on order always say when they arrive
+        assert missing == 0
+
 
 def test_the_database_refuses_rows_that_break_the_status_rules(database: None) -> None:
     proposal_id = insert_proposal(SEED_DAY)
@@ -129,3 +153,11 @@ def test_the_database_refuses_rows_that_break_the_status_rules(database: None) -
     ):
         connection.execute(approved_without_next_attempt, (proposal_id,))
     assert violation.value.diag.constraint_name == "next_attempt_matches_status"
+
+    with (
+        psycopg.connect(TEST_DATABASE_URL) as connection,
+        pytest.raises(CheckViolation),
+    ):
+        connection.execute(
+            "UPDATE order_proposals SET stock_on_hand = -1 WHERE id = %s", (proposal_id,)
+        )
