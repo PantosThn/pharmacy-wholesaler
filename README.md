@@ -43,7 +43,7 @@ curl -X POST -H "X-User-Id: maria" -H "X-User-Role: planner" \
 
 | Endpoint | What it does |
 |---|---|
-| `GET /proposals` | List proposals. Filters: `vendor_id`, `status`, and `search` (part of the id, item code or approver). Sorting: `sort` and `order`. Paging: `limit`, plus the `cursor` returned as `next_cursor` |
+| `GET /proposals` | List proposals. Filters: `vendor_id`, `status`, `search` (part of the id, item code or approver), and `empty_before_delivery=true` (only proposals whose stock runs out before they arrive). Sorting: `sort` and `order`. Paging: `limit`, plus the `cursor` returned as `next_cursor` |
 | `GET /proposals/{id}` | Get one proposal |
 | `POST /proposals/{id}/approve` | Approve a proposal, for planners only. Optional body: `{"delivery_date": "YYYY-MM-DD"}` |
 

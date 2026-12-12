@@ -152,6 +152,7 @@ Every route requires `X-User-Id` (non-empty) and `X-User-Role` (`planner` or `vi
 | `search` | Text, up to 100 characters | None | Case-insensitive match on part of the `id`, `item_id` or `approved_by`. `%` and `_` count as plain text. Blank means no search |
 | `sort` | `id`, `vendor_id`, `item_id`, `quantity`, `delivery_date`, `status`, `delivery_attempts`, `sent_at`, `approved_at`, `created_at` | `delivery_date` | Whitelist. Proposals without a `sent_at` or `approved_at` come last, in either direction |
 | `order` | `asc`, `desc` | `asc` | |
+| `empty_before_delivery` | `true` or `false` | `false` | Only proposals whose shelf will be empty before their delivery arrives (the `runs_out_before_delivery` rule) |
 | `limit` | Integer | 50 | 1 to 200 |
 | `cursor` | Opaque string | None | From the previous `next_cursor`. 400 if malformed or made for another `sort`/`order` |
 
@@ -173,7 +174,7 @@ Response 200: `{"items": [Proposal], "next_cursor": string or null}`. An invalid
 
 Clients tell the two kinds of 422 apart by `detail.code`.
 
-`Proposal` fields: `id`, `vendor_id`, `item_id`, `quantity`, `delivery_date`, `status`, `approved_by`, `approved_at`, `created_at`, `erp_reference`, `erp_rejection_reason`, `delivery_attempts`, `last_error`, `next_attempt_at`, `sent_at`, `stock_on_hand`, `daily_sales`, `on_order`, `on_order_arrives`.
+`Proposal` fields: `id`, `vendor_id`, `item_id`, `quantity`, `delivery_date`, `status`, `approved_by`, `approved_at`, `created_at`, `erp_reference`, `erp_rejection_reason`, `delivery_attempts`, `last_error`, `next_attempt_at`, `sent_at`, `stock_on_hand`, `daily_sales`, `on_order`, `on_order_arrives`, and `runs_out_before_delivery`. That last field is worked out by the database with one SQL expression (`RUNS_OUT_BEFORE_DELIVERY` in `main.py`), shared by the list, get and approve queries and by the `empty_before_delivery` filter, so the rule exists in one place.
 
 ### ERP client
 
@@ -296,7 +297,7 @@ The brief asks for a backend only. The demo page exists so the scenarios can be 
 - A logo mark and favicon, drawn as inline SVG so the page needs no image files.
 - A role switch (planner or viewer) and a user-id field. These set the `X-User-Id` and `X-User-Role` headers, standing in for the gateway.
 - A search box (matches part of the id, item code or approver; it looks through every status), status tabs, a vendor filter, sort and order (also by clicking a column header: first click ascending, second descending, with an arrow), a rows-per-page choice (20, 50, 100 or 200), and previous/next buttons. Next uses `next_cursor`; previous goes back to a cursor the page already used.
-- Stock figures for each proposal: units in stock and how many days they last, and units on order with their arrival day. The stock turns red when the shelf will be empty before this delivery arrives, counting an earlier order that arrives first.
+- Stock figures for each proposal, each on two lines: units in stock, with how long they last and the daily sales underneath, and units on order, with their arrival day underneath. A red "Empty before delivery" label appears when the API says `runs_out_before_delivery`. An "Empty before delivery only" button applies the `empty_before_delivery` filter, so those proposals come up together across all pages.
 - A table of proposals, coloured by status, showing a short `id` (first 8 characters; clicking copies the full id, which is also the ERP `order_id` and appears in the worker log), `delivery_attempts`, `last_error`, `erp_reference`, `erp_rejection_reason` when it was sent (`sent_at`), and who approved it and when (clicking that header sorts by approval time). Moments in time are shown in the viewer's own time zone.
 - An Approve button per row. Results appear as pop-up notifications: a 422 shows the suggested `next_open_day` with a one-click "approve for that day", and a 409 shows who already approved.
 - Polling every 2 s, so `approved` visibly turns into `sent` or `erp_rejected`. A row flashes when its status changes.

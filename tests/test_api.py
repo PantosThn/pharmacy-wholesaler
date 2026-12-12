@@ -153,6 +153,49 @@ async def test_bad_cursors_get_400(client: AsyncClient) -> None:
     assert (await client.get("/proposals", params=other_sort, headers=VIEWER)).status_code == 400
 
 
+async def test_empty_before_delivery_rule_and_filter(client: AsyncClient) -> None:
+    def in_days(days: int) -> date:
+        return TODAY + timedelta(days=days)
+
+    # 10 sold a day, this delivery arrives in 7 days.
+    cases: dict[str, tuple[bool, dict[str, Any]]] = {
+        "stock lasts 5 days, nothing else on order": (True, {"stock_on_hand": 50}),
+        "stock lasts 10 days": (False, {"stock_on_hand": 100}),
+        "lasts 5 days, 100 more arrive in 3": (
+            False,
+            {"stock_on_hand": 50, "on_order": 100, "on_order_arrives": in_days(3)},
+        ),
+        "lasts 2 days, more arrive in 3: a gap": (
+            True,
+            {"stock_on_hand": 20, "on_order": 100, "on_order_arrives": in_days(3)},
+        ),
+        "the earlier order arrives after this one": (
+            True,
+            {"stock_on_hand": 50, "on_order": 100, "on_order_arrives": in_days(9)},
+        ),
+    }
+    expected_ids = {}
+    for number, (expected, figures) in enumerate(cases.values()):
+        proposal_id = insert_proposal(
+            in_days(7), item_id=f"ITM-{number:05d}", daily_sales=10, **figures
+        )
+        expected_ids[str(proposal_id)] = expected
+    no_figures = str(insert_proposal(in_days(7), item_id="ITM-09999"))  # the batch sent none
+    expected_ids[no_figures] = False
+
+    everything = (await client.get("/proposals", params={"limit": 50}, headers=VIEWER)).json()
+    answers = {item["id"]: item["runs_out_before_delivery"] for item in everything["items"]}
+    assert answers == expected_ids
+
+    params = {"empty_before_delivery": "true"}
+    only_urgent = (await client.get("/proposals", params=params, headers=VIEWER)).json()
+    urgent_ids = {proposal_id for proposal_id, urgent in expected_ids.items() if urgent}
+    assert {item["id"] for item in only_urgent["items"]} == urgent_ids
+
+    one = (await client.get(f"/proposals/{no_figures}", headers=VIEWER)).json()
+    assert one["runs_out_before_delivery"] is False
+
+
 async def test_search_finds_part_of_an_id_item_or_approver(client: AsyncClient) -> None:
     pending_id = insert_proposal(NEXT_MONTH[0], item_id="ITM-00042")
     approved_id = insert_proposal(NEXT_MONTH[0], item_id="ITM-00077", approved=True)

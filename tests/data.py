@@ -29,13 +29,27 @@ def insert_proposal(
     quantity: int = 10,
     approved: bool = False,
     sent_minutes_ago: int | None = None,
+    stock_on_hand: int | None = None,
+    daily_sales: int | None = None,
+    on_order: int | None = None,
+    on_order_arrives: date | None = None,
 ) -> UUID:
     """Insert a pending proposal, an approved one that is due for delivery, or a sent one."""
     with psycopg.connect(TEST_DATABASE_URL) as connection:
         cursor = connection.execute(
-            "INSERT INTO order_proposals (vendor_id, item_id, quantity, delivery_date)"
-            " VALUES (%s, %s, %s, %s) RETURNING id",
-            (vendor_id, item_id, quantity, delivery_date),
+            "INSERT INTO order_proposals (vendor_id, item_id, quantity, delivery_date,"
+            " stock_on_hand, daily_sales, on_order, on_order_arrives)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+            (
+                vendor_id,
+                item_id,
+                quantity,
+                delivery_date,
+                stock_on_hand,
+                daily_sales,
+                on_order,
+                on_order_arrives,
+            ),
         )
         row = cursor.fetchone()
         assert row is not None

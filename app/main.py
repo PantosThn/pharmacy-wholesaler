@@ -91,6 +91,7 @@ class Proposal(BaseModel):
     daily_sales: int | None  # from the night batch: average units sold per day
     on_order: int | None  # from the night batch: units ordered earlier, not arrived yet
     on_order_arrives: date | None  # when the next of those units arrive
+    runs_out_before_delivery: bool  # worked out by the database, see RUNS_OUT_BEFORE_DELIVERY
 
 
 class ProposalPage(BaseModel):
@@ -161,6 +162,24 @@ def current_user(
 CurrentUser = Annotated[User, Depends(current_user)]
 
 
+# Will the shelf be empty before this proposal's delivery arrives? The stock has to last
+# until the delivery. An earlier order counts only if it arrives before this one, and only
+# if the stock lasts until it comes. Without the batch's figures, the answer is false.
+RUNS_OUT_BEFORE_DELIVERY = sql.SQL("""
+    (stock_on_hand IS NOT NULL AND daily_sales > 0 AND CASE
+        WHEN on_order > 0 AND on_order_arrives < delivery_date THEN
+            stock_on_hand::numeric / daily_sales < on_order_arrives - %(today)s::date
+            OR (stock_on_hand + on_order)::numeric / daily_sales < delivery_date - %(today)s::date
+        ELSE
+            stock_on_hand::numeric / daily_sales < delivery_date - %(today)s::date
+    END) IS TRUE
+""")
+
+
+def today_utc() -> date:
+    return datetime.now(UTC).date()
+
+
 async def fetch_proposals(
     connection: psycopg.AsyncConnection[Any], query: str | sql.Composed, params: dict[str, Any]
 ) -> list[Proposal]:
@@ -173,8 +192,10 @@ async def fetch_proposals(
 
 
 async def find_proposal(connection: psycopg.AsyncConnection[Any], proposal_id: UUID) -> Proposal:
-    query = "SELECT * FROM order_proposals WHERE id = %(id)s"
-    found = await fetch_proposals(connection, query, {"id": proposal_id})
+    query = sql.SQL(
+        "SELECT *, {runs_out} AS runs_out_before_delivery FROM order_proposals WHERE id = %(id)s"
+    ).format(runs_out=RUNS_OUT_BEFORE_DELIVERY)
+    found = await fetch_proposals(connection, query, {"id": proposal_id, "today": today_utc()})
     if not found:
         raise HTTPException(404, "Proposal not found")
     return found[0]
@@ -220,11 +241,14 @@ async def list_proposals(
     search: Annotated[str | None, Query(max_length=100)] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     cursor: str | None = None,
+    empty_before_delivery: bool = False,
 ) -> ProposalPage:
     # Keyset paging: each page starts right after the last row of the previous one,
     # so approving rows on page 1 can't make page 2 skip anything.
     conditions: list[sql.Composable] = [sql.SQL("TRUE")]
-    params: dict[str, Any] = {"limit": limit + 1}  # one extra row tells us if there's more
+    params: dict[str, Any] = {"limit": limit + 1, "today": today_utc()}  # +1: is there more?
+    if empty_before_delivery:
+        conditions.append(RUNS_OUT_BEFORE_DELIVERY)
 
     if vendor_id is not None:
         conditions.append(sql.SQL("vendor_id = %(vendor_id)s"))
@@ -261,9 +285,15 @@ async def list_proposals(
         params["last_id"] = previous_page.last_id
 
     query = sql.SQL(
-        "SELECT * FROM order_proposals WHERE {conditions}"
+        "SELECT *, {runs_out} AS runs_out_before_delivery FROM order_proposals"
+        " WHERE {conditions}"
         " ORDER BY {column} {direction}, id {direction} LIMIT %(limit)s"
-    ).format(conditions=sql.SQL(" AND ").join(conditions), column=column, direction=direction)
+    ).format(
+        runs_out=RUNS_OUT_BEFORE_DELIVERY,
+        conditions=sql.SQL(" AND ").join(conditions),
+        column=column,
+        direction=direction,
+    )
 
     rows = await fetch_proposals(connection, query, params)
     page, has_more = rows[:limit], len(rows) > limit
@@ -285,7 +315,7 @@ async def get_proposal(proposal_id: UUID, connection: Connection) -> Proposal:
     return await find_proposal(connection, proposal_id)
 
 
-APPROVE = """
+APPROVE = sql.SQL("""
     UPDATE order_proposals
     SET status = 'approved',
         approved_by = %(user_id)s,
@@ -293,8 +323,8 @@ APPROVE = """
         delivery_date = %(delivery_date)s,
         next_attempt_at = now()
     WHERE id = %(id)s AND status = 'pending'
-    RETURNING *
-"""
+    RETURNING *, {runs_out} AS runs_out_before_delivery
+""").format(runs_out=RUNS_OUT_BEFORE_DELIVERY)
 
 
 @proposals.post("/{proposal_id}/approve", status_code=202)
@@ -312,7 +342,7 @@ async def approve_proposal(
         raise not_pending(proposal)
 
     delivery_date = body.delivery_date if body and body.delivery_date else proposal.delivery_date
-    today = datetime.now(UTC).date()
+    today = today_utc()
     calendar = await load_calendar(connection, proposal.vendor_id, after=today)
     if not is_deliverable(calendar, delivery_date, today):
         suggestion = suggest_delivery_date(calendar, delivery_date, today)
@@ -327,7 +357,12 @@ async def approve_proposal(
 
     # Only one approval can win: the update matches only while the row is still pending.
     # The connection is in autocommit mode, so the approval is saved before we respond.
-    params = {"id": proposal_id, "user_id": user.id, "delivery_date": delivery_date}
+    params = {
+        "id": proposal_id,
+        "user_id": user.id,
+        "delivery_date": delivery_date,
+        "today": today,
+    }
     approved = await fetch_proposals(connection, APPROVE, params)
     if not approved:
         raise not_pending(await find_proposal(connection, proposal_id))

@@ -102,6 +102,16 @@ A date is deliverable for a vendor when it is later than `today` and `vendor_cal
 
 At approval, the target date is the planner's `delivery_date` if given, else the proposal's. If the target is not deliverable, approval is refused and the response suggests `next_open_day(calendar, max(target, today + 1))`, or no date when the calendar has none.
 
+### Empty-before-delivery rule
+
+A proposal is urgent (`runs_out_before_delivery`) when its stock won't last until its delivery date. "Today" is the UTC date, and days of stock are stock on hand ÷ daily sales.
+
+An earlier order counts only if both hold:
+- it arrives before this delivery, and
+- the stock lasts until it arrives.
+
+In that case stock plus that order must last until this delivery. Without the batch's stock figures, a proposal is never urgent.
+
 ### Invariants
 
 1. `approved_by` and `approved_at` are set exactly when the status is not `pending`.

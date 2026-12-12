@@ -41,7 +41,10 @@
   .topbar p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
   .topbar-controls { display: flex; flex-wrap: wrap; gap: 20px; align-items: end; }
 
-  main { max-width: 1320px; margin: 24px auto; padding: 0 32px; display: grid; gap: 16px; }
+  main {
+    max-width: 1680px; margin: 24px auto; padding: 0 32px;
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px;
+  }
   .card {
     background: var(--card); border: 1px solid var(--border); border-radius: 12px;
     box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
@@ -99,7 +102,17 @@
   .code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
   .muted { color: var(--muted); }
   .copyable { cursor: pointer; color: var(--primary); }
-  .runs-out { color: var(--red); font-weight: 600; }
+  .toggle {
+    height: 34px; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px;
+    background: #fff; color: var(--muted); font: inherit; font-weight: 500; cursor: pointer;
+  }
+  .toggle[aria-pressed="true"] { background: #fdeeee; border-color: #f3b9b9; color: var(--red); }
+  .cell-main { font-weight: 600; }
+  .cell-detail { color: var(--muted); font-size: 12px; font-weight: 400; }
+  .empty-warning {
+    padding: 1px 8px; border-radius: 999px; background: #fdeeee;
+    color: var(--red); font-size: 11px; font-weight: 700;
+  }
   .erp-result { display: inline-block; max-width: 280px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
   .result-sent { color: var(--green); }
   .result-rejected { color: var(--red); }
@@ -192,6 +205,10 @@
         <button data-value="erp_rejected" aria-pressed="false">Rejected</button>
       </div>
     </div>
+    <div class="control">
+      <span>Urgent</span>
+      <button class="toggle" id="empty-only" aria-pressed="false">Empty before delivery only</button>
+    </div>
     <label class="control">
       <span>Vendor</span>
       <select id="vendor">
@@ -243,8 +260,8 @@
             <th data-sort="item_id">Item<span class="arrow"></span></th>
             <th data-sort="quantity" class="number">Quantity<span class="arrow"></span></th>
             <th data-sort="delivery_date">Delivery<span class="arrow"></span></th>
-            <th class="number" title="Units in the warehouse when the batch ran, and how many days they last at the usual sales">In stock</th>
-            <th class="number" title="Units ordered earlier that haven't arrived yet, and when the next of them arrive">On order</th>
+            <th title="Units in the warehouse when the batch ran, and how many days they last at the usual sales">In stock</th>
+            <th title="Units ordered earlier that haven't arrived yet, and when the next of them arrive">On order</th>
             <th data-sort="status">Status<span class="arrow"></span></th>
             <th data-sort="delivery_attempts" class="number">Attempts<span class="arrow"></span></th>
             <th>ERP result</th>
@@ -281,6 +298,7 @@ const ERP_MODE_MESSAGES = {
 const state = {
   status: "pending",
   search: "",
+  emptyBeforeDeliveryOnly: false,
   vendor: "",
   sort: "delivery_date",
   order: "asc",
@@ -353,6 +371,7 @@ async function loadPage() {
   if (state.status) params.set("status", state.status);
   if (state.vendor) params.set("vendor_id", state.vendor);
   if (state.search) params.set("search", state.search);
+  if (state.emptyBeforeDeliveryOnly) params.set("empty_before_delivery", "true");
   const cursor = state.pageCursors.at(-1);
   if (cursor) params.set("cursor", cursor);
 
@@ -486,54 +505,53 @@ function addIdCell(row, proposalId) {
   };
 }
 
+function units(count) {
+  return `${count.toLocaleString("en-GB")} ${count === 1 ? "unit" : "units"}`;
+}
+
+function addTwoLineCell(row, mainText, detailText) {
+  const cell = addCell(row);
+  const main = document.createElement("div");
+  main.className = "cell-main";
+  main.textContent = mainText;
+  const detail = document.createElement("div");
+  detail.className = "cell-detail";
+  detail.textContent = detailText;
+  cell.append(main, detail);
+  return cell;
+}
+
 function addStockCell(row, proposal) {
   // The night batch's numbers: units in the warehouse, and how many sell per day.
   if (proposal.stock_on_hand === null || !proposal.daily_sales) {
-    addCell(row, "—", "number muted");
+    addCell(row, "—", "muted");
     return;
   }
   const daysLeft = Math.floor(proposal.stock_on_hand / proposal.daily_sales);
-  const days = daysLeft === 1 ? "day" : "days";
-  const text = `${proposal.stock_on_hand.toLocaleString("en-GB")} · ${daysLeft} ${days}`;
-  const cell = addCell(row, text, "number");
-  cell.title = `${proposal.stock_on_hand} in stock, about ${proposal.daily_sales} sold per day`;
-  if (runsOutBeforeDelivery(proposal)) {
-    cell.classList.add("runs-out");
-    cell.title += ". The shelf will be empty before this delivery arrives.";
+  const lasts = daysLeft === 0 ? "less than a day" : `${daysLeft} ${daysLeft === 1 ? "day" : "days"}`;
+  const cell = addTwoLineCell(
+    row,
+    units(proposal.stock_on_hand),
+    `lasts ${lasts} · sells ${proposal.daily_sales}/day`,
+  );
+  if (proposal.runs_out_before_delivery) {
+    const warning = document.createElement("span");
+    warning.className = "empty-warning";
+    warning.textContent = "Empty before delivery";
+    warning.title = "At this rate the shelf is empty before this order arrives, even counting earlier orders";
+    cell.querySelector(".cell-main").prepend(warning, " ");
   }
 }
 
 function addOnOrderCell(row, proposal) {
   if (!proposal.on_order) {
-    addCell(row, "—", "number muted");
+    addCell(row, "—", "muted");
     return;
   }
-  const text = `${proposal.on_order.toLocaleString("en-GB")} · ${formatDay(proposal.on_order_arrives)}`;
-  const cell = addCell(row, text, "number");
-  cell.title = `${proposal.on_order} units ordered earlier, arriving ${formatDay(proposal.on_order_arrives)}`;
+  addTwoLineCell(row, units(proposal.on_order), `arrives ${formatDay(proposal.on_order_arrives)}`);
 }
 
-function runsOutBeforeDelivery(proposal) {
-  const stockLastsDays = proposal.stock_on_hand / proposal.daily_sales;
-  const thisDeliveryIn = daysUntil(proposal.delivery_date);
-  const earlierOrderIn = proposal.on_order ? daysUntil(proposal.on_order_arrives) : null;
 
-  // No earlier order arrives first: only the current stock has to last.
-  if (earlierOrderIn === null || earlierOrderIn >= thisDeliveryIn) {
-    return stockLastsDays < thisDeliveryIn;
-  }
-  // An earlier order arrives first. The shelf is empty if the stock runs out before it
-  // arrives, or if stock and that order together run out before this delivery.
-  if (stockLastsDays < earlierOrderIn) return true;
-  const togetherLastDays = (proposal.stock_on_hand + proposal.on_order) / proposal.daily_sales;
-  return togetherLastDays < thisDeliveryIn;
-}
-
-function daysUntil(isoDate) {
-  const now = new Date();
-  const todayAtMidnight = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
-  return Math.round((Date.parse(`${isoDate}T00:00:00Z`) - todayAtMidnight) / 86_400_000);
-}
 
 function statusPill(status) {
   const pill = document.createElement("span");
@@ -586,7 +604,8 @@ function approveButton(proposalId) {
 
 function updateFooter(rowCount) {
   const pageNumber = state.pageCursors.length;
-  byId("page-info").textContent = `Page ${pageNumber} · ${rowCount} proposals shown`;
+  const proposals = rowCount === 1 ? "proposal" : "proposals";
+  byId("page-info").textContent = `Page ${pageNumber} · ${rowCount} ${proposals} shown`;
   byId("previous-page").disabled = pageNumber === 1;
   byId("next-page").disabled = !state.nextCursor;
   byId("updated-at").textContent = `updated ${new Date().toLocaleTimeString("en-GB")}`;
@@ -651,6 +670,11 @@ document.querySelector("thead").onclick = (event) => {
   state.sort = header.dataset.sort;
   byId("sort").value = state.sort; // keep the dropdowns in step with the headers
   byId("order").value = state.order;
+  startFromFirstPage();
+};
+byId("empty-only").onclick = () => {
+  state.emptyBeforeDeliveryOnly = !state.emptyBeforeDeliveryOnly;
+  byId("empty-only").setAttribute("aria-pressed", String(state.emptyBeforeDeliveryOnly));
   startFromFirstPage();
 };
 byId("vendor").onchange = (event) => { state.vendor = event.target.value; startFromFirstPage(); };
