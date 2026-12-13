@@ -7,7 +7,7 @@ import pytest
 from httpx import AsyncClient
 
 from app.erp import FakeErpClient
-from app.worker import deliver_one
+from app.worker import CLAIM_NEXT_DUE, deliver_one
 from tests.data import TEST_DATABASE_URL, fetch_row, insert_proposal, set_calendar, upcoming_days
 
 pytestmark = pytest.mark.anyio
@@ -77,3 +77,25 @@ async def test_parallel_workers_send_every_order_exactly_once(database: None) ->
 
     assert sorted(erp.received_order_ids) == sorted(proposal_ids)  # each one exactly once
     assert {fetch_row(proposal_id)["status"] for proposal_id in proposal_ids} == {"sent"}
+
+
+async def test_a_worker_skips_a_row_another_worker_is_sending(database: None) -> None:
+    next_week = upcoming_days(7)[-1]
+    busy_id = insert_proposal(next_week, item_id="ITM-00001", approved=True)  # due first
+    free_id = insert_proposal(next_week, item_id="ITM-00002", approved=True)
+
+    # Another worker has claimed the first row and is sending it, so it holds the lock.
+    async with await psycopg.AsyncConnection.connect(TEST_DATABASE_URL) as other_worker:
+        cursor = await other_worker.execute(CLAIM_NEXT_DUE)
+        claimed = await cursor.fetchone()
+        assert claimed is not None and claimed[0] == busy_id
+
+        # SKIP LOCKED: this worker takes the next row instead of waiting for the lock.
+        async with await psycopg.AsyncConnection.connect(
+            TEST_DATABASE_URL, autocommit=True
+        ) as connection:
+            assert await asyncio.wait_for(deliver_one(connection, FakeErpClient()), 5) is True
+
+        assert fetch_row(free_id)["status"] == "sent"
+        assert fetch_row(busy_id)["status"] == "approved"
+        await other_worker.rollback()

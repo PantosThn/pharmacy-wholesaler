@@ -69,7 +69,7 @@ class FakeErpClient:
 
     It remembers the orders it created. Sending an order_id it already has
     returns the original receipt instead of creating a duplicate: we assume
-    the real ERP deduplicates on order_id too (ASSUMPTIONS.md, question 1).
+    the real ERP deduplicates on order_id too (ASSUMPTIONS.md, Q1).
 
     Tests pass a `script` of outcomes, one per call; once it runs out, every
     call is accepted. The running service sets `random_failures=True` and the
@@ -88,10 +88,14 @@ class FakeErpClient:
         self.mode = "normal"
         self.random = random.Random(42)
         self.created_orders: dict[str, ErpReceipt] = {}  # what the ERP has stored
-        self.received_order_ids: list[str] = []  # every call, for tests to inspect
+        self.received_orders: list[ErpOrder] = []  # every call, for tests to inspect
+
+    @property
+    def received_order_ids(self) -> list[str]:
+        return [order.order_id for order in self.received_orders]
 
     async def send_order(self, order: ErpOrder) -> ErpReceipt:
-        self.received_order_ids.append(order.order_id)
+        self.received_orders.append(order)
         if self.latency_seconds:
             await asyncio.sleep(self.latency_seconds)
 

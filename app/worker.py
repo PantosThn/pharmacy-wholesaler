@@ -4,7 +4,8 @@
 
 Each step claims the approved proposal that has been due the longest, sends it
 to the ERP and records the outcome on the same row. The row stays locked while we wait for
-the ERP, so no other worker can send the same proposal at the same time.
+the ERP, so while this worker's database session lives, no other worker can send the same
+proposal.
 """
 
 import asyncio
@@ -86,7 +87,9 @@ SCHEDULE_RETRY = """
 
 def backoff_seconds(attempts: int) -> int:
     """Wait 2, 4, 8 ... seconds between attempts, at most 5 minutes."""
-    seconds: int = 2 ** min(attempts, 9)  # 2 ** 9 is already past the cap
+    # Capping the exponent only keeps the number small: 2 ** 30 seconds is 34 years,
+    # far above any cap, so MAX_BACKOFF_SECONDS alone decides the longest wait.
+    seconds: int = 2 ** min(attempts, 30)
     return min(seconds, MAX_BACKOFF_SECONDS)
 
 
@@ -153,7 +156,8 @@ async def send_and_record(
         )
     except (ErpUnavailable, ErpTimeout, TimeoutError) as error:
         # The ERP didn't answer (TimeoutError is our own safety deadline).
-        # Resending later is safe because the ERP deduplicates on order_id.
+        # Resending later is safe if the ERP deduplicates on order_id, as assumed
+        # (ASSUMPTIONS.md, Q1).
         await schedule_retry(connection, proposal.id, attempt, error)
     else:
         await connection.execute(

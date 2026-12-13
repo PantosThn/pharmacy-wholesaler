@@ -1,7 +1,8 @@
 # How I used AI tools
 
 I used Claude Code (Anthropic) for most of the work: talking through the business, the design,
-the code, the tests and the docs. At the end I asked OpenAI Codex for two independent reviews.
+the code, the tests and the docs. Near the end I asked OpenAI Codex for two independent
+reviews, and a last check against the brief was done by several Claude Code review agents.
 
 ## Where they helped
 
@@ -14,14 +15,19 @@ the code, the tests and the docs. At the end I asked OpenAI Codex for two indepe
   `docker compose up --build` on a clean machine, which my laptop's network didn't allow.
 - **Reviews.** AI reviews found real problems: a worker transaction that would have frozen
   `now()`, an approval that would have been committed after the response was sent, an HTTP 500
-  on a NUL byte, and the database port open to the network. To check the tests, the safeguards
-  (the status check in approve, `SKIP LOCKED`, the savepoint, the paging comparison) were broken
-  on purpose, to see the matching test fail.
+  on a NUL byte, and the database port open to the network. To check the tests, each safeguard
+  (the status check in approve, the worker's row lock, `SKIP LOCKED` on its own, the savepoint,
+  the fake ERP's deduplication, the paging comparison) was broken on purpose, and each made a
+  test fail.
 - **Codex's reviews** found that the demo's fake-ERP switch had no auth, that the fake ERP forgot
   its orders when the worker restarted (so a retried order could be created twice), a seed test
   that would have failed from 25 December, an "empty before delivery" rule that counted days from
   today instead of from the batch's stock count, and docs that had drifted from the code. All are
   fixed; the code fixes have tests.
+- **A last check against the brief.** Before submitting, several Claude Code review agents went
+  through every point of the brief. They found wording that promised more than the code does
+  without the ERP's deduplication, a `SKIP LOCKED` that no test caught, and assumptions without
+  a reason. I fixed them and added the missing tests.
 
 ## Where I corrected or rejected its output
 

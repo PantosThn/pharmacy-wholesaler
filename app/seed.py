@@ -152,7 +152,7 @@ def new_proposal(
 
 
 def approve(rng: random.Random, proposal: Proposal) -> datetime:
-    # Planners review the batch the next working day: 07:00-15:00 UTC is 09:00-17:00 in Greece.
+    # Planners review the batch the next day: 07:00-15:00 UTC is 09:00-17:00 in Greece in winter.
     next_day = proposal.created_at.date() + timedelta(days=1)
     approved_at = datetime.combine(next_day, time(7, 0), tzinfo=UTC)
     approved_at += timedelta(minutes=rng.randint(0, 8 * 60))

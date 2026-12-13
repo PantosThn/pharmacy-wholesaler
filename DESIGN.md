@@ -51,14 +51,18 @@ these rules and checks that the database refuses the rows.
 1. Read the proposal, without a lock. Missing: 404. Not `pending`: 409, with who approved it.
 2. Check the delivery date: the planner's date if given, else the proposal's. It must be after
    today (UTC) and an open day in the vendor's calendar; a day missing from the calendar counts
-   as closed. If not: 422 with the next open day, or none if the calendar has none.
+   as closed. If not: 422 with the next open day, or none if the calendar has no open day
+   from then on.
 3. One conditional update: `... SET status = 'approved' ... WHERE id = ... AND status = 'pending'`.
    No row matched: another planner was first, 409. One row: 202.
 
 Two planners can both pass steps 1 and 2, but only one update matches; the other waits for the
 row lock, sees the status is no longer `pending`, and gets 409. The connection is in autocommit
-mode, so the approval is saved before the response goes out. Approve never waits on the worker:
-the worker only locks `approved` rows, and step 1 answers 409 for those without locking.
+mode, so the approval is saved before the response goes out. Approve doesn't wait on the
+worker: the worker only locks `approved` rows, and step 1 answers 409 for those without
+locking. One narrow exception: if a second planner's update is already waiting behind the
+first approval when the worker claims the row, that planner gets the 409 only after the ERP
+call.
 
 The answer is 202, not 200: the order reaches the ERP later, through the worker.
 
@@ -101,7 +105,8 @@ Each worker step runs in one transaction:
 The wait doubles: 2, 4, 8 seconds and so on, at most 5 minutes, with no limit on attempts. It is
 counted from the end of the failed attempt (`clock_timestamp()`), not from the start of the step.
 If recording the outcome itself fails, the savepoint rolls back and the step stores only the
-error and the next attempt time, so one bad row can't be retried on every poll or block the queue.
+error, the attempt count and the next attempt time, so one bad row can't be retried on every
+poll or block the queue.
 
 ## Why an order is not created twice
 
@@ -109,12 +114,14 @@ This system guarantees three things itself: a proposal is approved once, it is n
 after a receipt or rejection is recorded, and while the worker's database session lives, only
 that worker can be sending it.
 
-Two gaps remain that no client can close alone: the ERP created the order but the reply was
-lost, and the worker's session died while its ERP call was still running. Both are covered by
-one assumption: **the ERP deduplicates on `order_id`** and answers a repeated one with the
-original receipt (`ASSUMPTIONS.md`, Q1). Every retry sends the same `order_id`, so a retry after
-a lost reply gets the original order back instead of creating a second one. If that assumption
-is wrong, timeouts must stop being retried; `ASSUMPTIONS.md` says what to build instead.
+Apart from `ErpUnavailable`, where nothing reached the ERP, every retry resends an order whose
+outcome we don't know: the ERP may have created it, but the reply was lost, our 30-second deadline fired, the client failed in an unexpected way,
+saving the receipt failed, or the worker's session died during the call. No client can close
+these gaps alone. They are all covered by one assumption: **the ERP deduplicates on
+`order_id`** and answers a repeated one with the original receipt (`ASSUMPTIONS.md`, Q1).
+Every retry sends the same `order_id`, so it gets the original order back instead of creating
+a second one. If that assumption is wrong, an order whose outcome is unknown must not be
+resent, which needs each attempt recorded before the call; `ASSUMPTIONS.md` says what to build.
 
 ## Failure scenarios
 
@@ -128,16 +135,18 @@ is wrong, timeouts must stop being retried; `ASSUMPTIONS.md` says what to build 
 | Recording the outcome fails | Savepoint rolls back; error and next attempt stored | The row can't loop or block the queue |
 | ERP call hangs | The 30-second deadline counts it as a timeout | Lock released; same `order_id` next time |
 | Worker process hangs while holding a lock | PostgreSQL ends the session after 60 s idle in a transaction | Lock released; same `order_id` next time |
-| Two workers | `SKIP LOCKED`: each claims different rows | One send in flight per proposal |
+| Two workers | The row lock keeps them off the same row; `SKIP LOCKED` lets the second take the next row instead of waiting | One send in flight per proposal while the claiming session lives |
 | Two planners approve the same row | One 202, the rest 409 | Conditional update |
 | A planner approves a row being sent | 409 straight away, without waiting | The read takes no lock |
 | The calendar changes after approval | The approved date is sent as it is | The ERP may reject; visible as `erp_rejected` |
 | Worker restarts | The fake ERP's orders are in a table, not in memory | A retried order still finds its original |
+| PostgreSQL restarts or is unreachable | The worker's step rolls back and it reconnects every 5 seconds; API requests fail until it is back | Approved rows wait in the table; same `order_id` next time |
 
 ## Trade-offs and known limits
 
 - **The row lock is held during the ERP call.** It is the simplest way to have one send in flight
-  per order, but each in-flight send holds a database connection. Fine for a few thousand orders
+  per order while the worker's database session lives, but each in-flight send holds a database
+  connection. Fine for a few thousand orders
   a day. For much more: a lease column (`claimed_until`) and short transactions.
 - **The worker polls every second.** `LISTEN/NOTIFY` would wake it at once; not needed at this
   volume.
@@ -147,17 +156,24 @@ is wrong, timeouts must stop being retried; `ASSUMPTIONS.md` says what to build 
 - **"Today" is the UTC date.** Around midnight in Greece it can be a day off.
 - **The fake ERP.** The worker runs `StoredFakeErpClient`, which keeps its orders in the
   `fake_erp_orders` table, so restarts and extra workers see the same orders, as with a real ERP.
-  Tests use the in-memory `FakeErpClient`, which they script call by call.
+  Most tests use the in-memory `FakeErpClient`, which they script call by call; the restart
+  test uses `StoredFakeErpClient`.
 - **No total counts** in list responses: one query per page instead of two.
+- **Speed, measured once by hand, not by a test.** 10 requests each with
+  `curl -w "%{time_total}"` against the 2,000-row seed on a laptop: a list page took 5 to 10 ms
+  (median), one proposal about 4 ms. Approve was not timed.
 - **On Windows**, psycopg's async mode can't use the default event loop, so the worker and tests
   ask for the selector loop, and the README starts uvicorn with it.
 
 ## How it is tested
 
-All tests run against a real PostgreSQL. The ones that matter most:
+Every test that needs a database runs against a real PostgreSQL. The ones that matter most:
 
 - **20 simultaneous approvals** of one proposal: exactly one 202 and nineteen 409s.
 - **4 workers** draining 50 approved proposals: every `order_id` reaches the ERP exactly once.
+- **A worker skips a row another worker is sending** (`SKIP LOCKED`) instead of waiting for it.
+- **Approve through the API, then deliver**: the ERP receives exactly the approved order, with
+  the delivery date the planner chose.
 - **Every ERP outcome**, including a lost reply: the retry gets the original reference.
 - **A worker interrupted mid-call**, after the ERP created the order: nothing is recorded, another
   worker can claim the row, and the resend gets the original reference. This cancels the task
@@ -169,7 +185,7 @@ All tests run against a real PostgreSQL. The ones that matter most:
 - **The seed** is repeatable, and the database refuses rows that break the status rules (two
   of them are tested).
 
-The safeguards were also broken on purpose once (the status check in the approve update,
-`SKIP LOCKED`, the savepoint, the fake ERP's deduplication, the paging comparison) to see the
-matching test fail. CI runs the tests, and also starts the whole project with
+Each safeguard was also broken on purpose to see a test fail: the status check in the approve
+update, the worker's row lock, `SKIP LOCKED` on its own, the savepoint, the fake ERP's
+deduplication, and the paging comparison. CI runs the tests, and also starts the whole project with
 `docker compose up --build` on a clean machine.

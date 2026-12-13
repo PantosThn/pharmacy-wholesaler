@@ -2,7 +2,8 @@
 
 The backend behind a pharmacy wholesaler's review queue. Every night a batch writes order
 proposals. During the day, planners browse them and approve the right ones. A worker then
-delivers each approved order to the ERP: reliably, and never twice.
+delivers each approved order to the ERP: reliably, and without creating it twice, as long as
+the ERP deduplicates on `order_id` (`ASSUMPTIONS.md`, Q1).
 
 ![The demo page, showing pending proposals whose stock runs out before delivery](docs/demo.png)
 
@@ -55,7 +56,8 @@ The service needs a real PostgreSQL: it relies on PostgreSQL features (row locks
      - Linux: your package manager, for example `sudo apt install postgresql`.
 
      Then create the app's user and database. Open `psql` as the admin user (Windows: "SQL
-     Shell (psql)" in the Start menu; macOS: `psql postgres`; Linux: `sudo -u postgres psql`)
+     Shell (psql)" in the Start menu; macOS: `"$(brew --prefix postgresql@17)/bin/psql" postgres`,
+     because Homebrew doesn't put this version's `psql` on the PATH; Linux: `sudo -u postgres psql`)
      and run:
 
      ```sql
@@ -136,7 +138,8 @@ What you can do:
 
 Something to try: switch the fake ERP to Down, approve a proposal, and open the Approved tab. The
 attempts go up, with waits of 2, 4, 8 ... seconds (at most 5 minutes). Switch back to Normal:
-at its next attempt the row turns Sent.
+at its next attempt the row usually turns Sent (Normal still fails or refuses about one call in
+five).
 
 | Endpoint | What it does |
 |---|---|
@@ -199,11 +202,11 @@ uv run pytest
 - **The proposal row is the delivery queue.** Approving is one conditional update
   (`WHERE status = 'pending'`), so when two planners approve at once, only one wins.
 - **The worker locks what it sends.** It claims one due row with `FOR UPDATE SKIP LOCKED`, calls
-  the ERP, and records the outcome on the same row. Two workers never send the same order at the
-  same time.
+  the ERP, and records the outcome on the same row. While a worker's database session holds the
+  row, no other worker can send that order.
 - **Retries reuse the same order id.** Every retry sends the same `order_id`, which is the
-  proposal id. The ERP is assumed to deduplicate on it, so a lost reply never turns into a second
-  order (`ASSUMPTIONS.md`, question 1).
+  proposal id. The ERP is assumed to deduplicate on it, so a lost reply doesn't turn into a second
+  order (`ASSUMPTIONS.md`, Q1).
 - **Delivery dates are checked.** A delivery date must be after today and an open day in the
   vendor's calendar. Otherwise the approval is refused and the response suggests the next open day.
 

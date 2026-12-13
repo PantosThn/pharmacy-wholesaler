@@ -5,10 +5,18 @@ from typing import Any
 
 import psycopg
 import pytest
+from httpx import AsyncClient
 
 from app.erp import ErpOrder, ErpReceipt, FakeErpClient, Outcome, StoredFakeErpClient
 from app.worker import backoff_seconds, deliver_one
-from tests.data import TEST_DATABASE_URL, fetch_row, insert_proposal, make_due, upcoming_days
+from tests.data import (
+    TEST_DATABASE_URL,
+    fetch_row,
+    insert_proposal,
+    make_due,
+    set_calendar,
+    upcoming_days,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -27,6 +35,33 @@ async def test_a_receipt_marks_the_proposal_sent(connection: Connection) -> None
     assert row["delivery_attempts"] == 1
     assert row["erp_reference"] == erp.created_orders[str(proposal_id)].erp_reference
     assert erp.received_order_ids == [str(proposal_id)]  # the order id is the proposal id
+
+
+async def test_an_order_approved_through_the_api_reaches_the_erp_as_approved(
+    client: AsyncClient, connection: Connection
+) -> None:
+    proposed_day, chosen_day = upcoming_days(2)
+    set_calendar("VEN-01", open_days=[proposed_day, chosen_day])
+    proposal_id = insert_proposal(proposed_day, quantity=7)
+
+    planner = {"X-User-Id": "maria", "X-User-Role": "planner"}
+    body = {"delivery_date": chosen_day.isoformat()}  # the planner picks another open day
+    response = await client.post(f"/proposals/{proposal_id}/approve", headers=planner, json=body)
+    assert response.status_code == 202
+
+    erp = FakeErpClient()
+    assert await deliver_one(connection, erp) is True
+
+    assert erp.received_orders == [
+        ErpOrder(
+            order_id=str(proposal_id),
+            vendor_id="VEN-01",
+            item_id="ITM-00001",
+            quantity=7,
+            delivery_date=chosen_day,
+        )
+    ]
+    assert fetch_row(proposal_id)["status"] == "sent"
 
 
 @pytest.mark.parametrize(
