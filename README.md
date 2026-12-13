@@ -4,6 +4,10 @@ The backend behind a pharmacy wholesaler's review queue. Every night a batch wri
 proposals. During the day, planners browse them and approve the right ones. A worker then
 delivers each approved order to the ERP: reliably, and never twice.
 
+![The demo page, showing pending proposals whose stock runs out before delivery](docs/demo.png)
+
+*The [demo page](#demo-page): pending proposals whose stock runs out before delivery, ready to approve.*
+
 ## Run it with Docker (recommended)
 
 You need Docker Desktop (Windows or macOS) or Docker Engine with Compose (Linux). Nothing else:
@@ -110,8 +114,6 @@ Windows picks by default. On macOS and Linux it changes nothing.
 To rebuild the demo data later: `uv run python -m app.seed --reset`.
 
 ## Demo page
-
-![The demo page, showing pending proposals whose stock runs out before delivery](docs/demo.png)
 
 An extra, not part of the brief: one HTML page, served by the API at http://localhost:8000/demo,
 so every scenario can be clicked through. It calls the real API, sending the identity headers
