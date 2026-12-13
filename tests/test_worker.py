@@ -146,7 +146,7 @@ async def test_a_proposal_approved_after_an_empty_poll_is_picked_up(
 
 
 class ErpThatHangsAfterCreatingTheOrder:
-    """Creates the order, then never answers, so the test can kill the worker mid-call."""
+    """Creates the order, then never answers, so the test can interrupt the worker mid-call."""
 
     def __init__(self) -> None:
         self.erp = FakeErpClient()
@@ -159,13 +159,16 @@ class ErpThatHangsAfterCreatingTheOrder:
         return receipt
 
 
-async def test_a_worker_killed_mid_call_leaves_the_order_safe_to_resend(
+async def test_a_worker_interrupted_mid_call_leaves_the_order_safe_to_resend(
     connection: Connection,
 ) -> None:
     proposal_id = insert_proposal(NEXT_WEEK, approved=True)
     hanging_erp = ErpThatHangsAfterCreatingTheOrder()
 
-    # The worker dies while waiting for the ERP, after the ERP created the order.
+    # The worker is cancelled while waiting for the ERP, after the ERP created the order.
+    # This is an interruption inside the process. If the whole process died instead,
+    # PostgreSQL would notice the closed connection and roll back the same way; that
+    # case relies on PostgreSQL and is not tested here.
     delivery = asyncio.create_task(deliver_one(connection, hanging_erp))
     await hanging_erp.order_created.wait()
     delivery.cancel()

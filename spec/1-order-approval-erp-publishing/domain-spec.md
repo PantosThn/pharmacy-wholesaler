@@ -12,7 +12,7 @@ Human-in-the-loop decision support. The batch proposes, a planner decides, and t
 
 ## Goals
 
-- Planners filter, sort and page the queue without skipped or repeated rows, even while rows change status.
+- Planners filter, sort and page the queue without skipped or repeated rows while other rows change, for example while they approve the pending queue page by page. A row whose own sort value changes between pages (its status, attempts or delivery date) can move past the cursor and be missed or shown twice; that is accepted.
 - An approved proposal creates exactly one ERP order despite timeouts, outages, crashes and parallel workers.
 - No proposal is approved with a delivery date that is today or earlier, or a day the vendor cannot deliver.
 - A deterministic, realistic seed dataset exercises every rule above.
@@ -39,7 +39,7 @@ One proposal is one ERP order: one vendor, one item, one quantity, one delivery 
 | `order_proposals` | Nightly batch (here: `seed.py`) | Proposal | Inserted nightly; status updated by this service | Read/write | Starts `pending`. Also carries the batch's stock figures: stock on hand, daily sales, units on order and their arrival date |
 | `vendor_calendar` | Unknown (Open Question 5) | Vendor × date | Assumed static during a day | Read | `is_open` = vendor delivers that day; a missing row counts as closed |
 | Caller identity | Upstream auth gateway | Request | Per request | `X-User-Id`, `X-User-Role` headers | Roles: `planner`, `viewer` |
-| ERP | ERP team (here: `FakeErpClient`) | Order | Per call | `ErpClient.send_order` | Receipt, rejection, unavailable, timeout |
+| ERP | ERP team (here: `StoredFakeErpClient`) | Order | Per call | `ErpClient.send_order` | Receipt, rejection, unavailable, timeout |
 
 ## Dataset Definition
 
@@ -104,7 +104,7 @@ At approval, the target date is the planner's `delivery_date` if given, else the
 
 ### Empty-before-delivery rule
 
-A proposal is urgent (`runs_out_before_delivery`) when its stock won't last until its delivery date. "Today" is the UTC date, and days of stock are stock on hand ÷ daily sales.
+A proposal is urgent (`runs_out_before_delivery`) when its stock won't last until its delivery date. Days of stock are stock on hand ÷ daily sales, counted from the day the batch counted the stock (the UTC date of `created_at`), not from today. A count from two days ago has already lost two days of sales.
 
 An earlier order counts only if both hold:
 - it arrives before this delivery, and

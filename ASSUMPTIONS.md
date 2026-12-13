@@ -73,7 +73,8 @@ paths, both of which must hold the row lock. Medium cost.
 - average units sold per day,
 - units ordered earlier that haven't arrived yet, and when they arrive.
 
-The screen shows how many days the stock lasts. It shows it in red when the shelf will be empty before this delivery arrives, taking the earlier order into account. These are last night's numbers, not live ones.
+The screen shows how many days the stock lasts. It shows it in red when the shelf will be empty before this delivery arrives, taking the earlier order into account. These are the batch's numbers, not live ones, so the days are counted from the day the
+batch ran, not from today.
 
 **If wrong:**
 - **Planners need live numbers.** The API must read stock and open orders from the ERP or warehouse system whenever it shows the list. That is a new connection to another system, with its own failures and caching. Medium cost.
@@ -95,10 +96,11 @@ The screen shows how many days the stock lasts. It shows it in red when the shel
 - **The worker sends the approved date as it is.** It does not re-check the delivery date
   before sending. If the calendar changed after approval, the ERP may reject the order.
 - **The worker holds the row lock during the ERP call.** This is the simplest way to guarantee
-  one send in flight per order. Each in-flight send holds one database connection, which is fine
-  for a few thousand orders a day.
+  one send in flight per order. Each in-flight send holds the worker's database connection, which
+  is fine for a few thousand orders a day.
 - **Paging uses a cursor, not page numbers.** With page numbers, approving rows on page 1 would
-  make page 2 skip rows. There are no total counts.
+  make page 2 skip rows. A row whose own sort value changes between pages (say, sorted by status
+  while it is approved) can still be missed or shown twice. There are no total counts.
 - **Identity is two trusted headers.** The gateway sets `X-User-Id` and `X-User-Role`; the
   service must not be reachable without it.
 

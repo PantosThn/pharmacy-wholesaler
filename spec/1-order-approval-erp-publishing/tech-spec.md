@@ -20,19 +20,18 @@ The proposal row is the delivery queue:
 
 ## Non-Goals
 
-Not built. Each goes into `ASSUMPTIONS.md` §4 with what to do next:
+Not built. `ASSUMPTIONS.md` §3 lists the ones a reviewer is likely to ask about, with what to do next:
 - A separate outbox or event table, a per-attempt history table, and `LISTEN/NOTIFY` wake-up.
 - Alembic migrations. One idempotent `schema.sql` is enough until the schema changes after a first deploy.
 - Metrics, alerts and tracing.
 - Real authentication, and rate limiting towards the ERP.
 - Reject, edit, cancel and bulk approve; total counts in list responses.
-- ERP state shared between worker replicas in the fake. Each worker process has its own `FakeErpClient`, so deduplication only holds within one process.
 
 ## System Context
 
 - **Nightly batch** (out of scope) inserts `pending` proposals; `app/seed.py` stands in for it.
 - **Web UI** (out of scope) calls this API through an **auth gateway** that sets `X-User-Id` and `X-User-Role`.
-- **ERP** is reached through `ErpClient.send_order`. The real client is unavailable, so `FakeErpClient` is used everywhere.
+- **ERP** is reached through `ErpClient.send_order`. The real client is unavailable: the worker runs `StoredFakeErpClient`, and the tests use the in-memory `FakeErpClient`.
 - **PostgreSQL 17** holds all state.
 
 ## Architecture
@@ -41,7 +40,7 @@ Not built. Each goes into `ASSUMPTIONS.md` §4 with what to do next:
 Web UI ─▶ auth gateway ─(X-User-Id, X-User-Role)─▶ api (FastAPI) ─▶ PostgreSQL ◀─ seed (one-shot)
                                                                        ▲
                                               worker ─claim / record───┘
-                                                └─send_order─▶ ErpClient (FakeErpClient)
+                                                └─send_order─▶ ErpClient (StoredFakeErpClient)
 ```
 
 | Module | Responsibility |
@@ -111,7 +110,7 @@ The worker uses an autocommit connection and opens one explicit transaction per 
 
 ### Listing (keyset paging)
 
-Rows are ordered by `(sort column, id)` in the requested direction; `id` breaks ties, so every row has a unique position. The cursor carries the last row's sort value and id, plus the `sort` and `order` it was made for. The next page is the rows strictly after that position, so rows that change status on earlier pages cannot shift later pages. The service fetches `limit + 1` rows to know whether a next page exists. Sort columns are NOT NULL, so row comparison never drops rows. The exceptions are `sent_at` and `approved_at`, which are empty until a proposal is sent or approved: each is compared as `COALESCE(column, 'infinity')` going up and `'-infinity'` going down, so proposals without the date always come last.
+Rows are ordered by `(sort column, id)` in the requested direction; `id` breaks ties, so every row has a unique position. The cursor carries the last row's sort value and id, plus the `sort` and `order` it was made for. The next page is the rows strictly after that position, so rows that leave the filter on earlier pages (approved rows leaving the pending queue) cannot shift later pages. This holds while a row's own sort value stays the same. If it changes between pages (sorting by `status`, `delivery_attempts`, `delivery_date`, `sent_at` or `approved_at` while planners or the worker update rows), that row can move past the cursor and be missed or shown twice. Snapshot paging would prevent it; it isn't needed for a review queue. The service fetches `limit + 1` rows to know whether a next page exists. Sort columns are NOT NULL, so row comparison never drops rows. The exceptions are `sent_at` and `approved_at`, which are empty until a proposal is sent or approved: each is compared as `COALESCE(column, 'infinity')` going up and `'-infinity'` going down, so proposals without the date always come last.
 
 ## Dependencies And Technologies
 
@@ -216,6 +215,7 @@ The worker runs `StoredFakeErpClient`, which keeps the orders it created in the 
 
 - `DATABASE_URL`: used by api, worker and seed.
 - `TEST_DATABASE_URL`: used by tests. Defaults to the compose database server, database `app_test`.
+- `DEMO_ENABLED`: off unless `true`; then the API serves `/demo`. `compose.yaml` sets it.
 
 Everything else is a named constant: poll interval, safety deadline, backoff cap, fake ERP mix.
 
@@ -267,7 +267,7 @@ The single step is described in Architecture: Deliver. Constants:
 - Backoff cap: 300 s.
 - Worker sessions set `idle_in_transaction_session_timeout = 60s`.
 
-The row lock is held across the ERP call, so each in-flight send holds one database connection. The code marks this with a "Known limit" comment: if ERP latency × concurrency exhausts the pool, switch to a lease column (`claimed_until`) and short transactions.
+The row lock is held across the ERP call, so each in-flight send holds the worker's database connection (the fake ERP also opens a short connection of its own for each lookup or insert). The code marks this with a "Known limit" comment: if ERP latency × concurrency exhausts the pool, switch to a lease column (`claimed_until`) and short transactions.
 
 The loop never exits on ERP or database errors. It logs, waits, and continues with a fresh connection.
 
@@ -323,7 +323,7 @@ Gotchas the design depends on:
 - **Worker transactions.** Autocommit connection, one explicit transaction per step, sleep outside it (Architecture: Deliver).
 - **Today.** Use `datetime.now(UTC).date()` in Python and pass it into the date rule. Not the database's `current_date`, which follows the session time zone.
 - **401, not 422.** Identity headers are optional at the framework level (HTTP API).
-- **Async tests.** Add a session-scoped `anyio_backend` fixture that returns `"asyncio"`. The plugin's own default would also run the tests on trio, and session-scoped async fixtures need a session-scoped backend.
+- **Async tests.** Add a session-scoped `anyio_backend` fixture that returns `"asyncio"` with the selector event loop (psycopg's async mode can't use the loop Windows picks by default). The plugin's own default would also run the tests on trio, and session-scoped async fixtures need a session-scoped backend.
 - **mypy.** Set `strict = true` in `pyproject.toml`, so a plain `mypy .` runs strict.
 
 ## Observability
@@ -346,9 +346,9 @@ The API also exposes delivery state through `delivery_attempts`, `last_error` an
 
 ## Performance And Scalability
 
-- At a few thousand proposals, list and approve take single-digit milliseconds locally. There are no total counts, which saves one query per page.
-- The API pool keeps psycopg_pool's default of 4 connections; each worker process uses one.
-- Each worker process has one send in flight. At 200 ms per ERP call that is about 18,000 orders per hour per worker, far above a few thousand per day.
+- Measured once by hand, not by a test: 10 requests each with `curl -w "%{time_total}"` against the 2,000-row seed on a laptop. A list page took 5 to 10 ms (median), and one proposal about 4 ms. Approve was not timed; it is one read and one update by primary key. There are no total counts, which saves one query per page.
+- The API pool keeps psycopg_pool's default of 4 connections. Each worker process keeps one, and the fake ERP opens a short one per lookup or insert.
+- Each worker process has one send in flight. If an ERP call took 200 ms (an assumption, not a measurement), that is about 18,000 orders per hour per worker, far above a few thousand per day.
 
 ## Testing Strategy
 
@@ -357,7 +357,7 @@ Every test that touches the database uses a real PostgreSQL, with no database mo
 Test database setup:
 - A session fixture connects to the `postgres` maintenance database with autocommit and creates `app_test` if it is missing.
 - It applies `schema.sql` once.
-- Both tables are truncated before each test.
+- The test session drops and recreates all four tables once. Before each test, `order_proposals`, `vendor_calendar` and `fake_erp_orders` are emptied (numbering restarts) and `fake_erp_mode` goes back to `normal`.
 
 | File | Covers | Database |
 |---|---|---|
@@ -375,7 +375,7 @@ How the tests run:
 
 The test and lint commands are listed in Runtime, and the README repeats them.
 
-`tests/test_worker.py` also kills a worker while it waits for the ERP, after the ERP has created the order. The test checks that nothing was recorded, that another worker can claim the row (so the lock was released), and that the resend gets the original ERP reference.
+`tests/test_worker.py` also interrupts a worker (cancels its task) while it waits for the ERP, after the ERP has created the order. The test checks that nothing was recorded, that another worker can claim the row (so the lock was released), and that the resend gets the original ERP reference. A worker process that dies outright is not tested: there PostgreSQL rolls back when the connection closes, and `idle_in_transaction_session_timeout` covers a process that hangs.
 
 **CI** (`.github/workflows/ci.yml`) runs on every push, on GitHub's machines:
 - One job runs ruff, mypy and pytest against a PostgreSQL service.
@@ -398,7 +398,7 @@ This verifies OR-1 and OR-2 on a clean machine.
 ## Technical Requirements
 
 #### TR-1: The schema enforces the lifecycle
-`schema.sql` creates both tables with the NOT NULLs, added columns, defaults, constraints and indexes listed in Data Access And Storage, and can be applied repeatedly.
+`schema.sql` creates the two main tables (and the fake ERP's `fake_erp_mode` and `fake_erp_orders`) with the NOT NULLs, added columns, defaults, constraints and indexes listed in Data Access And Storage, and can be applied repeatedly.
 **Verify:** Apply the seed step twice without errors. DR-7's test confirms the constraints hold.
 
 #### TR-2: Approval is one conditional update, committed before the response
@@ -446,7 +446,7 @@ List queries order by `(sort column, id)` and page with a cursor as described in
 **Verify:** `tests/test_api.py`, one case per row.
 
 #### IR-4: The ERP contract is unchanged
-`app/erp.py` keeps the appendix's names, fields and exception types. The worker's single-step functions depend only on the `ErpClient` protocol; only the loop builds the `FakeErpClient` and sets its demo mode.
+`app/erp.py` keeps the appendix's names, fields and exception types. The worker's single-step functions depend only on the `ErpClient` protocol; only the loop builds the `StoredFakeErpClient` and sets its demo mode.
 **Verify:** mypy passes with `FakeErpClient` used where an `ErpClient` is expected. Compare the module against the appendix.
 
 ## Operational Requirements
@@ -473,7 +473,7 @@ The worker loop does not exit on ERP or database errors, and it continues once t
 
 #### OR-6: Deliverables
 The repository contains `README.md`, `ASSUMPTIONS.md` and `AI_USAGE.md`, plus the `.git` history.
-- `ASSUMPTIONS.md` has four sections: ranked open questions, the assumption for each, the cost if wrong, and what was not built.
+- `ASSUMPTIONS.md` has three sections: ranked open questions, each with the assumption made and the cost if wrong; decisions made without asking; and what was not built.
 - `AI_USAGE.md` is an honest account of how AI tools were used: where they helped, and where their output was corrected or rejected.
 
 **Verify:** Review this list before submitting.
@@ -495,7 +495,7 @@ Requests without a valid `X-User-Id` and `X-User-Role` get 401, not FastAPI's 42
 
 #### SR-2: No string-built SQL
 All values are bound parameters. The only dynamic identifiers are whitelisted sort columns composed with `psycopg.sql.Identifier`. Cursor contents are parsed and bound, never interpolated.
-**Verify:** Code review (no f-strings or `%` formatting in SQL). Tests send SQL-like values in `vendor_id`, `search`, `sort` and `cursor`, and a NUL byte in `vendor_id`, and get normal 200, 400 or 422 answers.
+**Verify:** Code review (no f-strings or `%` formatting in SQL). Tests send SQL-like values in `vendor_id`, `search` and `sort`, a NUL byte in `vendor_id`, and a malformed `cursor`, and get normal 200, 400 or 422 answers.
 
 #### SR-3: Secrets
 The only credentials in code are dev-only defaults that match `compose.yaml`. `DATABASE_URL` from the environment replaces them, and compose publishes its ports on 127.0.0.1 only.

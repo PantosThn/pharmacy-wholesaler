@@ -18,7 +18,7 @@ and the docs.
 - **Review.** Before any code was written, a separate AI review of the first spec draft found
   five real problems. Among them: a worker transaction that would have frozen `now()`, and an
   approval committed after the response was sent. A later multi-reviewer pass over the code
-  confirmed 26 smaller issues, all fixed. Among them were an HTTP 500 on a NUL byte in a
+  found more, smaller issues, which were fixed. Among them were an HTTP 500 on a NUL byte in a
   filter, and a database port open to the whole network.
 - **Checking the tests.** It broke the safeguards on purpose and confirmed that the matching
   tests then fail: the status check in the approve update, `SKIP LOCKED`, the savepoint, the
@@ -54,7 +54,7 @@ and the docs.
   local PostgreSQL on 5432.
 - **Scope.** It suggested further retry improvements: jitter, a "needs attention" flag, a circuit
   breaker, and stopping once the delivery date has passed. I chose to list them under "Not built"
-  in `ASSUMPTIONS.md` instead of building them, and to add only CI and a crash test.
+  in `ASSUMPTIONS.md` instead of building them, and to add only CI and a test that interrupts the worker mid-delivery.
 
 - **A second opinion from another tool.** When the work was done, I gave the repository to
   OpenAI Codex for an independent review. It found three real problems, and I had them fixed:
@@ -67,6 +67,21 @@ and the docs.
     whose reply had been lost would be created a second time, and ERP numbers restarted at 1.
     The fake ERP now keeps its orders in a database table, and a test restarts it mid-delivery.
   I checked each finding against the code before fixing it, and each fix has a test.
+- **A second Codex review** of the whole repository found that the code held up, but that the
+  documentation had drifted from it. Its findings, all fixed:
+  - The "empty before delivery" warning treated the batch's stock count as if it were
+    today's. A count from two days ago has already lost two days of sales. Days are now
+    counted from the day of the count, with a test for an older count.
+  - The tech spec still described the old in-memory fake ERP in one place. I then had the rest
+    of the docs checked against the code, which found eight more out-of-date statements, such
+    as a missing setting, wrong table counts and a test that covered less than the spec said.
+    All were corrected, and the missing test case was added.
+  - A test I called a crash test interrupts the worker inside the process; it doesn't kill
+    the process. I renamed it and described it as what it is.
+  - The paging promise was broader than the code: a row whose own sort value changes
+    between pages can still move past the cursor. The docs now say so.
+  It also advised me not to state numbers I hadn't measured. I timed the list requests and
+  replaced the performance claim with what I measured.
 
 ## What I checked myself
 

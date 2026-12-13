@@ -173,6 +173,10 @@ async def test_empty_before_delivery_rule_and_filter(client: AsyncClient) -> Non
             True,
             {"stock_on_hand": 50, "on_order": 100, "on_order_arrives": in_days(9)},
         ),
+        "counted 3 days ago: lasts 8 days from then, delivery is 10 days from then": (
+            True,
+            {"stock_on_hand": 80, "created_days_ago": 3},
+        ),
     }
     expected_ids = {}
     for number, (expected, figures) in enumerate(cases.values()):
@@ -229,6 +233,11 @@ async def test_sql_in_parameters_is_just_text(client: AsyncClient) -> None:
 
     sneaky_vendor = {"vendor_id": "VEN-01' OR '1'='1"}
     response = await client.get("/proposals", params=sneaky_vendor, headers=VIEWER)
+    assert response.status_code == 200
+    assert response.json()["items"] == []
+
+    sneaky_search = {"search": "x' OR '1'='1"}
+    response = await client.get("/proposals", params=sneaky_search, headers=VIEWER)
     assert response.status_code == 200
     assert response.json()["items"] == []
 
