@@ -1,5 +1,6 @@
 """Shared fixtures. Every test that needs a database uses a real PostgreSQL."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -15,8 +16,9 @@ from tests.data import TEST_DATABASE_URL
 
 
 @pytest.fixture(scope="session")
-def anyio_backend() -> str:
-    return "asyncio"
+def anyio_backend() -> tuple[str, dict[str, Any]]:
+    # psycopg's async mode needs the selector loop; Windows defaults to another one.
+    return "asyncio", {"loop_factory": asyncio.SelectorEventLoop}
 
 
 @pytest.fixture(scope="session")

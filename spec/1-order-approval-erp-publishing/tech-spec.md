@@ -318,6 +318,7 @@ The brief asks for a backend only. The demo page exists so the scenarios can be 
 
 Gotchas the design depends on:
 - **Connections.** Create the API pool with `open=False` and open it with `await pool.open()` in the lifespan. Use `check=AsyncConnectionPool.check_connection` so it survives `docker compose restart db`. Keep it on `app.state` so tests can set it.
+- **Event loop.** psycopg's async mode can't use the Proactor loop that Windows picks by default. The worker and the tests ask for the selector loop; outside Docker the README starts uvicorn with `--loop asyncio:SelectorEventLoop`. On macOS and Linux nothing changes.
 - **Commit before responding.** The pool's connections are in autocommit mode, so the approve update is saved before the 202 goes out (Architecture: Approve).
 - **Worker transactions.** Autocommit connection, one explicit transaction per step, sleep outside it (Architecture: Deliver).
 - **Today.** Use `datetime.now(UTC).date()` in Python and pass it into the date rule. Not the database's `current_date`, which follows the session time zone.

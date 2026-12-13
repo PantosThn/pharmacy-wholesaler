@@ -218,4 +218,5 @@ async def run_forever() -> None:
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    asyncio.run(run_forever())
+    # psycopg's async mode needs the selector loop; Windows defaults to another one.
+    asyncio.run(run_forever(), loop_factory=asyncio.SelectorEventLoop)
