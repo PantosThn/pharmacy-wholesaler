@@ -4,7 +4,7 @@ Two sources:
 - One independent reviewer, given only the brief and both specs.
 - A mechanical requirement-ID cross-check, which found no dangling references.
 
-All fixes below were applied to both specs on 2026-12-11. T = `tech-spec.md`, D = `data-science-spec.md`.
+All fixes below were applied to both specs on 2026-12-11. T = `tech-spec.md`, D = `domain-spec.md`.
 
 ## Blocking issues (all fixed)
 
@@ -22,9 +22,9 @@ Applied:
 - **Approve without locking.** Approve reads without a lock and then runs a conditional update, so it never waits up to 30 s on the worker's lock (T: Architecture: Approve).
 - **"One send in flight" qualified.** It holds only while the claiming session lives; otherwise A1 covers it (D: Method 2; T: Failure scenarios).
 - **ER-1 made deterministic.** It gets a naive baseline (read-then-update) and forced contention through a held row lock, and the test pool allows at least 20 connections (D: Baselines, ER-1; T: Testing Strategy).
-- **Fake ERP precedence.** Transport failures now apply before the stored-order lookup, and scripts may raise any exception. DSR-6's checks merged into ER-4's parametrised test (T: ERP client, TR-6; D: DSR-6, ER-4).
+- **Fake ERP precedence.** Transport failures now apply before the stored-order lookup, and scripts may raise any exception. BR-6's checks merged into ER-4's parametrised test (T: ERP client, TR-6; D: BR-6, ER-4).
 - **Backoff defined precisely.** n counts the attempt that just failed, and the delay is measured from when that attempt ended (D: A12; T: TR-4).
-- **Implementation gotchas** (T: Implementation Notes; D: DSR-3):
+- **Implementation gotchas** (T: Implementation Notes; D: BR-3):
   - A session-scoped `anyio_backend` fixture.
   - Pool `open=False`, `check=check_connection`, kept on `app.state`.
   - Optional identity headers, so a missing one gives 401, not 422.
@@ -38,7 +38,7 @@ Applied:
 
   (D: Dataset Definition, DR-1, DR-5, DR-6.)
 - **References.**
-  - DSR-1, SR-2, ER-5 and TR-2 added to the test table.
+  - BR-1, SR-2, ER-5 and TR-2 added to the test table.
   - The ERP-identity row now points at Deliver step 2.
   - IR-3 includes FastAPI's own 422.
   - A `--scale worker` caveat for the fake.

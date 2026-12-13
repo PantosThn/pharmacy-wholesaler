@@ -355,9 +355,9 @@ Test database setup:
 
 | File | Covers | Database |
 |---|---|---|
-| `tests/test_delivery.py` | MR-1, DSR-3, ER-5 | No (pure) |
-| `tests/test_api.py` | IR-1 to IR-3, SR-1, SR-2, DSR-1, DSR-4, ER-5, ER-6, TR-2 | Yes |
-| `tests/test_worker.py` | ER-3, ER-4, DSR-1, DSR-2, DSR-5, DSR-6, TR-3 to TR-5 | Yes |
+| `tests/test_delivery.py` | MR-1, BR-3, ER-5 | No (pure) |
+| `tests/test_api.py` | IR-1 to IR-3, SR-1, SR-2, BR-1, BR-4, ER-5, ER-6, TR-2 | Yes |
+| `tests/test_worker.py` | ER-3, ER-4, BR-1, BR-2, BR-5, BR-6, TR-3 to TR-5 | Yes |
 | `tests/test_concurrency.py` | ER-1 concurrent approvals, ER-2 concurrent workers | Yes |
 | `tests/test_seed.py` | One smoke test for DR-1 to DR-6; one test for DR-7 | Yes |
 
@@ -377,14 +377,14 @@ The test and lint commands are listed in Runtime, and the README repeats them.
 
 This verifies OR-1 and OR-2 on a clean machine.
 
-## Integration With Data Science Spec
+## Integration With Domain Spec
 
-| Contract | Tech Owner | Data Science Owner | Referenced Requirements |
+| Contract | Tech Owner | Domain Owner | Referenced Requirements |
 |---|---|---|---|
-| Status lifecycle and invariants | Data Access And Storage; Architecture: Deliver | Data Processing: Status lifecycle, Invariants | TR-1, TR-2, TR-4, DSR-1, DR-7 |
-| ERP order identity (`order_id` = proposal id) | Architecture: Deliver step 2; Interfaces: ERP client | Unit Of Analysis; Method 2 | TR-3, IR-4, DSR-2, MR-2 |
-| Delivery-date rule and `next_open_day` | Architecture: Approve; Interfaces: approve | Data Processing: Delivery-date rule; Method 1 | TR-2, IR-3, DSR-3, DSR-4, MR-1 |
-| Delivery outcomes and retries | Architecture: Deliver (outcome table) | Status lifecycle; A7, A12 | TR-4, TR-5, TR-6, DSR-5, DSR-6 |
+| Status lifecycle and invariants | Data Access And Storage; Architecture: Deliver | Data Processing: Status lifecycle, Invariants | TR-1, TR-2, TR-4, BR-1, DR-7 |
+| ERP order identity (`order_id` = proposal id) | Architecture: Deliver step 2; Interfaces: ERP client | Unit Of Delivery; Method 2 | TR-3, IR-4, BR-2, MR-2 |
+| Delivery-date rule and `next_open_day` | Architecture: Approve; Interfaces: approve | Data Processing: Delivery-date rule; Method 1 | TR-2, IR-3, BR-3, BR-4, MR-1 |
+| Delivery outcomes and retries | Architecture: Deliver (outcome table) | Status lifecycle; A7, A12 | TR-4, TR-5, TR-6, BR-5, BR-6 |
 | Seed dataset | Interfaces: CLIs; Runtime | Dataset Definition | TR-7, OR-1, DR-1 to DR-6 |
 | Keyset paging | Architecture: Listing | Goals; A6 | TR-8, IR-1, ER-6 |
 | Acceptance invariants | Testing Strategy | Baselines; Evaluation Plan | OR-2, ER-1 to ER-6 |
@@ -504,6 +504,6 @@ The only credentials in code are dev-only defaults that match `compose.yaml`. `D
 - [x] **Pipeline and runtime** — Pipeline Orchestration, Runtime, Deployment, And Configuration, Implementation Notes, Failure scenarios.
 - [x] **Testing strategy** — Testing Strategy. There are no project conventions to follow; the repository is new.
 - [x] **Security and privacy** — Security And Privacy, SR-1 to SR-3.
-- [x] **Performance and cost** — Performance And Scalability. No training or inference costs (N/A).
+- [x] **Performance and cost** — Performance And Scalability.
 - [x] **Observability** — Observability. Metrics and alerts are deliberately not built.
 - [x] **Cross-spec consistency** — reviewed in `critique-consolidated-v-1.md`, and the requirement-ID cross-check is clean.

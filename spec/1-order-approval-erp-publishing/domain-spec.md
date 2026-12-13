@@ -1,6 +1,6 @@
-# Data Science Spec 1: Order Approval and ERP Publishing
+# Domain Spec 1: Order Approval and ERP Publishing
 
-> **Scope note.** This project has no model, label or training data. This spec owns the data and domain side: what the rows mean, the rules they must obey, the seed dataset, and the invariants the tests must prove. Template sections that only apply to ML say N/A. `tech-spec.md` owns how the service implements all of this.
+> **Scope note.** This spec owns the business and data side: what the rows mean, the rules they must obey, the seed dataset, and the invariants the tests must prove. `tech-spec.md` owns how the service implements all of this.
 
 ## Overview
 
@@ -24,11 +24,11 @@ Human-in-the-loop decision support. The batch proposes, a planner decides, and t
 - Reconciling with the ERP beyond the documented `send_order`.
 - Forecasting or optimising quantities.
 
-## Target / Label / Outcome Definition
+## Outcome
 
-N/A as a model target. The outcome tracked per proposal: it ends `sent` with an `erp_reference`, or `erp_rejected` with a reason, and each `sent` proposal matches exactly one ERP order.
+Every approved proposal ends `sent` with an `erp_reference`, or `erp_rejected` with a reason, and each `sent` proposal matches exactly one ERP order.
 
-## Unit Of Analysis
+## Unit Of Delivery
 
 One proposal is one ERP order: one vendor, one item, one quantity, one delivery date. `ErpOrder.order_id` is the proposal `id` and never changes across retries.
 
@@ -121,13 +121,9 @@ In that case stock plus that order must last until this delivery. Without the ba
 5. At most one `pending` proposal per item. The seed guarantees this; what the real batch does is Open Question 2.
 6. Each proposal is approved at most once and, in effect, sent at most once.
 
-## Feature Design
+## Methods
 
-N/A.
-
-## Model / Method Design
-
-No learned model. Two deterministic methods:
+Two deterministic methods:
 
 1. **`next_open_day(calendar, from_date)`.** A pure function. `calendar` maps dates to `is_open` for one vendor. It returns the earliest open date on or after `from_date`, searching up to the last date in the calendar, or `None` if there is none. Dates absent from the calendar count as closed. Weekends and holidays are data in the calendar, not code.
 2. **Effectively-once delivery.** At-least-once sending plus ERP deduplication on `order_id` (assumption A1). This system guarantees one approval per proposal and no resend after a receipt or rejection is recorded. While the claiming database session lives, it also allows only one send in flight per proposal. Two gaps remain that this system cannot close alone:
@@ -138,7 +134,7 @@ No learned model. Two deterministic methods:
 
 ## Baselines
 
-N/A (greenfield). Instead, each acceptance test must fail against a naive design:
+Each acceptance test must fail against a naive design:
 - **Approve that reads, then updates without re-checking the status:** several planners approve the same row (ER-1).
 - **Worker that reads, then sends without a row lock:** the same order is sent twice (ER-2).
 - **Offset paging:** rows are skipped when approvals shift the list (ER-6).
@@ -147,13 +143,13 @@ N/A (greenfield). Instead, each acceptance test must fail against a naive design
 
 Acceptance is ER-1 to ER-6 passing against a real PostgreSQL. Each baseline above must make its test fail; this is checked once by hand during implementation. The tech spec says how the tests run.
 
-## Experiment Tracking And Reproducibility
+## Reproducibility
 
 The RNG seed is fixed, including for the proposal UUIDs, and every timestamp is derived from the UTC run date. Two runs on the same day give identical rows. `--reset` rebuilds the data, for example when a persisted volume has gone stale overnight.
 
-## Monitoring And Drift
+## Monitoring
 
-No model drift. Useful data checks, not built:
+Useful data checks, not built:
 - Approved rows still not sent after 15 minutes.
 - `erp_rejected` share per vendor.
 - Calendar horizon shorter than 60 days ahead.
@@ -190,7 +186,7 @@ Ranked by how much the answer would change the design. No product owner, ERP tea
    - If wrong: the same item can be proposed and approved twice. That is a business duplicate that `order_id` deduplication cannot see.
    - Fix: a supersede rule, a uniqueness rule for open proposals per item, and coordination with the batch window. Medium to high cost.
 3. **Product owner / ERP team: after a rejection, can planners fix and resubmit?** Assumed: no, it is handled outside this system.
-   - If wrong: we need an edit-and-resubmit flow. Each resubmission also needs a new `order_id`, because the ERP has seen the old one, which changes the identity rule (DSR-2). Medium cost.
+   - If wrong: we need an edit-and-resubmit flow. Each resubmission also needs a new `order_id`, because the ERP has seen the old one, which changes the identity rule (BR-2). Medium cost.
 4. **ERP team: which rejection reasons are permanent, what is the client deadline, and is there a rate limit?** Assumed: every rejection is permanent, the deadline is under 30 s, and there is no rate limit.
    - If wrong: temporary rejections strand orders as `erp_rejected` until reasons are classified and retried. Low to medium cost.
 5. **Planners: is `vendor_calendar` complete and authoritative, is there a per-vendor lead time, and which timezone defines "today"?** Assumed A9 and A10.
@@ -212,42 +208,42 @@ Ranked by how much the answer would change the design. No product owner, ERP tea
 
 ## Integration With Tech Spec
 
-| Contract | Data Science Owner | Tech Owner | Referenced Requirements |
+| Contract | Domain Owner | Tech Owner | Referenced Requirements |
 |---|---|---|---|
-| Status lifecycle and invariants | Data Processing: Status lifecycle, Invariants | Data Access And Storage; Architecture: Deliver | DSR-1, DR-7, TR-1, TR-2, TR-4 |
-| ERP order identity (`order_id` = proposal id) | Unit Of Analysis; Method 2 | Architecture: Deliver step 2; Interfaces: ERP client | DSR-2, MR-2, TR-3, IR-4 |
-| Delivery-date rule and `next_open_day` | Data Processing: Delivery-date rule; Method 1 | Architecture: Approve; Interfaces: approve | DSR-3, DSR-4, MR-1, TR-2, IR-3 |
-| Delivery outcomes and retries | Status lifecycle; A7, A12 | Architecture: Deliver (outcome table) | DSR-5, DSR-6, TR-4, TR-5, TR-6 |
+| Status lifecycle and invariants | Data Processing: Status lifecycle, Invariants | Data Access And Storage; Architecture: Deliver | BR-1, DR-7, TR-1, TR-2, TR-4 |
+| ERP order identity (`order_id` = proposal id) | Unit Of Delivery; Method 2 | Architecture: Deliver step 2; Interfaces: ERP client | BR-2, MR-2, TR-3, IR-4 |
+| Delivery-date rule and `next_open_day` | Data Processing: Delivery-date rule; Method 1 | Architecture: Approve; Interfaces: approve | BR-3, BR-4, MR-1, TR-2, IR-3 |
+| Delivery outcomes and retries | Status lifecycle; A7, A12 | Architecture: Deliver (outcome table) | BR-5, BR-6, TR-4, TR-5, TR-6 |
 | Seed dataset | Dataset Definition | Interfaces: CLIs; Runtime | DR-1 to DR-6, TR-7, OR-1 |
 | Keyset paging | Goals; A6 | Architecture: Listing | ER-6, IR-1, TR-8 |
 | Acceptance invariants | Baselines; Evaluation Plan | Testing Strategy | ER-1 to ER-6, OR-2 |
 
-## Data Science Requirements
+## Business Rules
 
-#### DSR-1: Only the lifecycle transitions exist
+#### BR-1: Only the lifecycle transitions exist
 Statuses are `pending`, `approved`, `sent` and `erp_rejected`, and only the transitions in the lifecycle table occur. `sent` and `erp_rejected` never change.
 **Verify:** A database CHECK restricts the status values. Tests drive each transition, assert that approving a non-pending row returns 409, and assert the worker never claims a terminal row.
 
-#### DSR-2: One proposal, one ERP order, stable identity
+#### BR-2: One proposal, one ERP order, stable identity
 Every send of a proposal uses `ErpOrder.order_id = str(proposal.id)` with the proposal's current vendor, item, quantity and delivery date.
 **Verify:** Worker tests assert the fake ERP received `order_id == str(id)` on every attempt, retries included.
 
-#### DSR-3: Deliverable date rule
+#### BR-3: Deliverable date rule
 A date is deliverable for a vendor if and only if it is after `today` (the UTC date, passed in) and the vendor's calendar row for it has `is_open = true`. A missing row is closed.
 **Verify:** Unit tests with a fixed `today` cover today, yesterday, a closed day, a missing day and an open day.
 
-#### DSR-4: Approval enforces the rule and suggests the next open day
+#### BR-4: Approval enforces the rule and suggests the next open day
 Approving with a non-deliverable target date changes nothing and returns `next_open_day(calendar, max(target, today + 1))`, or `null`. A planner-supplied date is held to the same rule.
 **Verify:** API tests:
 - A closed date returns 422 with a suggestion.
 - Approving again with the suggestion returns 202 and updates `delivery_date`.
 - A vendor with no open day returns 422 with `null`.
 
-#### DSR-5: ERP rejection is final and visible
+#### BR-5: ERP rejection is final and visible
 `ErpRejected` sets `erp_rejected` and stores `reason`. The proposal is never sent again.
 **Verify:** Worker test: after a rejection, the status and reason are stored, and a further worker pass makes no ERP call.
 
-#### DSR-6: Transient failures retry the same order
+#### BR-6: Transient failures retry the same order
 `ErpUnavailable`, `ErpTimeout`, the safety deadline and unexpected exceptions keep the proposal `approved`. They increment `delivery_attempts`, store `last_error` and schedule the next attempt with A12's backoff.
 **Verify:** Part of ER-4's parametrised test: each failure type asserts `delivery_attempts`, `last_error` and `next_attempt_at`, and a later success leads to `sent`.
 
@@ -270,7 +266,7 @@ Closed days include each vendor's non-delivery weekdays, the fixed holidays insi
 
 #### DR-4: The validation path gets exercised
 Between 6 % and 10 % of the 1,690 pending proposals from last night's batch have a non-deliverable delivery date. At least 10 stale pending proposals have a date before today.
-**Verify:** The seed smoke test applies the DSR-3 rule to the seeded rows.
+**Verify:** The seed smoke test applies the BR-3 rule to the seeded rows.
 
 #### DR-5: Deterministic
 Two seed runs on the same UTC date produce identical rows, ids and timestamps included.
@@ -288,7 +284,7 @@ Two seed runs on the same UTC date produce identical rows, ids and timestamps in
 Invariants 1 to 4 are NOT NULL, CHECK and primary-key constraints, so no code path can violate them.
 **Verify:** Inspect `schema.sql`. One test asserts the database refuses a `sent` row without `erp_reference`, and an `approved` row without `next_attempt_at`.
 
-## Model Requirements
+## Method Requirements
 
 #### MR-1: `next_open_day` contract
 A pure function with no I/O in its own module: `next_open_day(calendar: Mapping[date, bool], from_date: date) -> date | None`, behaving as in Method 1.
@@ -304,7 +300,7 @@ A pure function with no I/O in its own module: `next_open_day(calendar: Mapping[
 With the fake ERP deduplicating on `order_id`, every approved proposal ends with exactly one ERP-side order, whatever failures or crashes happen before the receipt is recorded.
 **Verify:** ER-2 and ER-3.
 
-## Evaluation Requirements
+## Acceptance Requirements
 
 #### ER-1: Concurrent approvals
 20 concurrent approve requests from different planners for one pending proposal, against real PostgreSQL, give exactly one 202 and nineteen 409s. The row's `approved_by` is the winner's id. To force real contention, a test connection holds a lock on the row while the 20 requests queue up, then releases it.
@@ -319,7 +315,7 @@ The fake ERP stores the order, then raises `ErpTimeout`; the next attempt return
 **Verify:** `tests/test_worker.py`.
 
 #### ER-4: Every ERP outcome is handled
-A parametrised test for unavailable, both timeouts and an arbitrary exception (with DSR-6's checks), plus one test each for receipt, rejection and the safety deadline. Each outcome produces the DSR-5 or DSR-6 state:
+A parametrised test for unavailable, both timeouts and an arbitrary exception (with BR-6's checks), plus one test each for receipt, rejection and the safety deadline. Each outcome produces the BR-5 or BR-6 state:
 - receipt
 - rejection
 - unavailable
@@ -331,23 +327,21 @@ A parametrised test for unavailable, both timeouts and an arbitrary exception (w
 **Verify:** `tests/test_worker.py`.
 
 #### ER-5: Date-rule edge cases
-The MR-1, DSR-3 and DSR-4 cases pass.
+The MR-1, BR-3 and BR-4 cases pass.
 **Verify:** `tests/test_delivery.py` and the approve tests in `tests/test_api.py`.
 
 #### ER-6: Paging is complete under change
 Paging `status=pending` with `limit=50`, while approving every row of each page as it arrives, visits every originally pending row exactly once. Paging without changes returns all rows in the requested order, for each sort key in both directions.
 **Verify:** `tests/test_api.py`. Check once by hand that the first case fails with offset paging.
 
-## Data Science Completeness Checklist
+## Completeness Checklist
 
-- [x] **Data science assumptions confirmed** — the design-changing ones (A1 to A3) and the defaults (A4 to A8) are decided. A9 to A13 are cheap to reverse. The remaining Open Questions are deliberately left for `ASSUMPTIONS.md`, each with an assumption (Assumptions, Open Questions).
-- [x] **Problem framing** — Problem Framing, Goals, Unit Of Analysis.
+- [x] **Assumptions decided** — the design-changing ones (A1 to A3) and the defaults (A4 to A8) are decided. A9 to A13 are cheap to reverse. The remaining Open Questions are deliberately left for `ASSUMPTIONS.md`, each with an assumption (Assumptions, Open Questions).
+- [x] **Problem framing** — Problem Framing, Goals, Outcome, Unit Of Delivery.
 - [x] **Data definition** — Data Sources, Dataset Definition. The calendar's owner is Open Question 5.
-- [x] **Target/label validity** — N/A for a model. The per-proposal outcome is defined in Target / Label / Outcome Definition.
-- [x] **Leakage controls** — N/A: no training or evaluation split.
-- [x] **Model/method choice** — Model / Method Design, Baselines.
+- [x] **Method choice** — Methods, Baselines.
 - [x] **Evaluation plan** — Baselines, Evaluation Plan, ER-1 to ER-6.
-- [x] **Reproducibility** — Experiment Tracking And Reproducibility, DR-5.
-- [x] **Bias, fairness, and privacy** — N/A for fairness. The only personal data is planner ids (tech spec: Security And Privacy).
-- [x] **Monitoring and drift** — No model drift. Data checks are listed as not built (Monitoring And Drift).
+- [x] **Reproducibility** — Reproducibility, DR-5.
+- [x] **Privacy** — The only personal data is planner ids (tech spec: Security And Privacy).
+- [x] **Monitoring** — Data checks are listed as not built (Monitoring).
 - [x] **Cross-spec consistency** — reviewed in `critique-consolidated-v-1.md`, and the requirement-ID cross-check is clean.
