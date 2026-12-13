@@ -214,9 +214,8 @@ uv run pytest
 | `sent` | The ERP accepted it; see `erp_reference` |
 | `erp_rejected` | The ERP refused it; see `erp_rejection_reason` |
 
-Design notes, the failure-scenario table and the requirements are in
-`spec/1-order-approval-erp-publishing/`. The open questions and assumptions are in
-`ASSUMPTIONS.md`.
+How it works in more detail, the failure scenarios and the trade-offs are in `DESIGN.md`.
+The open questions and assumptions are in `ASSUMPTIONS.md`.
 
 ## Layout
 

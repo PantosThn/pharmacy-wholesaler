@@ -15,6 +15,9 @@ and the docs.
   - an asynchronous approve with a separate worker,
   - psycopg with plain SQL instead of SQLAlchemy, which is more machinery than this task needs.
 - **Implementation.** It wrote the code, tests and docs from the specs.
+- **One short design note at the end.** By the end the two specs had grown to about 860
+  lines, and some of it had drifted from the code. I had them condensed into `DESIGN.md`,
+  checked against the code, and removed the specs. They are still in the Git history.
 - **Review.** Before any code was written, a separate AI review of the first spec draft found
   five real problems. Among them: a worker transaction that would have frozen `now()`, and an
   approval committed after the response was sent. A later multi-reviewer pass over the code
