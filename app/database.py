@@ -9,7 +9,7 @@ import psycopg
 from fastapi import Depends, Request
 
 # Dev-only default, the same as compose.yaml.
-DATABASE_URL = os.environ.get("DATABASE_URL", "postgresql://app:app@localhost:5432/app")
+DATABASE_URL = os.environ.get("DATABASE_URL", "postgresql://app:app@localhost:5433/app")
 
 SCHEMA_FILE = Path(__file__).with_name("schema.sql")
 

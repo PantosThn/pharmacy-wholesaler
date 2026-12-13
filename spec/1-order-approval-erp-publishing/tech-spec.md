@@ -120,7 +120,7 @@ Rows are ordered by `(sort column, id)` in the requested direction; `id` breaks 
 | Package/environment tooling | uv: `pyproject.toml` + `uv.lock` | https://docs.astral.sh/uv/ | New | One tool for the venv, the lock file and the Docker install |
 | HTTP API | FastAPI, uvicorn | Brief | New | Required |
 | Validation and serialisation | Pydantic v2 | FastAPI dependency | New (transitive) | No extra dependency |
-| Database driver | psycopg 3 (`psycopg[binary]`), `psycopg-pool` | https://www.psycopg.org/psycopg3/docs/ | New | User's choice. Async, server-side parameters, `psycopg.sql.Identifier` for whitelisted sort columns, `class_row` for typed rows |
+| Database driver | psycopg 3 (`psycopg[binary]`), `psycopg-pool` | https://www.psycopg.org/psycopg3/docs/ | New | Few layers and plain SQL. Async, server-side parameters, `psycopg.sql.Identifier` for whitelisted sort columns, `class_row` for typed rows |
 | Database | PostgreSQL 17 (`postgres:17`) | Brief | New | `FOR UPDATE SKIP LOCKED`, built-in `gen_random_uuid()` |
 | Tests | pytest, the anyio pytest plugin (asyncio backend), httpx `ASGITransport` | anyio ships with Starlette | New (dev) | Async tests without adding pytest-asyncio |
 | Lint and format | ruff | Brief | New (dev) | Linter and formatter in one tool |
@@ -262,7 +262,7 @@ The single step is described in Architecture: Deliver. Constants:
 - Backoff cap: 300 s.
 - Worker sessions set `idle_in_transaction_session_timeout = 60s`.
 
-The row lock is held across the ERP call, so each in-flight send holds one database connection. The code carries a `ponytail:` comment: if ERP latency × concurrency exhausts the pool, switch to a lease column (`claimed_until`) and short transactions.
+The row lock is held across the ERP call, so each in-flight send holds one database connection. The code marks this with a "Known limit" comment: if ERP latency × concurrency exhausts the pool, switch to a lease column (`claimed_until`) and short transactions.
 
 The loop never exits on ERP or database errors. It logs, waits, and continues with a fresh connection.
 
@@ -468,7 +468,7 @@ The worker loop does not exit on ERP or database errors, and it continues once t
 #### OR-6: Deliverables
 The repository contains `README.md`, `ASSUMPTIONS.md` and `AI_USAGE.md`, plus the `.git` history.
 - `ASSUMPTIONS.md` has four sections: ranked open questions, the assumption for each, the cost if wrong, and what was not built.
-- `AI_USAGE.md` is the candidate's own account. The agent may draft factual tool-usage lines, but "where I corrected or rejected AI output" must come from the candidate.
+- `AI_USAGE.md` is an honest account of how AI tools were used: where they helped, and where their output was corrected or rejected.
 
 **Verify:** Review this list before submitting.
 

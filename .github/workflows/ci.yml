@@ -16,7 +16,7 @@ jobs:
           POSTGRES_PASSWORD: app # dev-only password, same as compose.yaml
           POSTGRES_DB: app
         ports:
-          - 5432:5432
+          - 5433:5432 # the same port compose.yaml publishes, so the defaults work
         options: >-
           --health-cmd "pg_isready -h 127.0.0.1 -U app"
           --health-interval 2s
@@ -32,8 +32,6 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run mypy .
       - run: uv run pytest -q
-        env:
-          TEST_DATABASE_URL: postgresql://app:app@localhost:5432/app_test
 
   compose:
     name: Single command start (docker compose up)

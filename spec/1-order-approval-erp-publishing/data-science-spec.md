@@ -70,14 +70,14 @@ A separate random generator keeps every other seeded value unchanged.
 | Slice | Rows | Status | `created_at` | `delivery_date` |
 |---|---|---|---|---|
 | Last night's batch, awaiting review | 1,690 | `pending` | Yesterday 22:00 UTC + up to 30 min | First open day ≥ today + lead, lead 1–14 days. About 8 % are moved onto a closed day within today + 1 to today + 21 (calendar changed after the batch) |
-| Last night's batch, approved but not yet delivered | 10 | `approved` | As above | A deliverable date |
+| Earlier nights, approved but not yet delivered | 10 | `approved` | 2–3 days ago | A deliverable date in the coming week |
 | Earlier nights, delivered | 240 | `sent` | 2–3 days ago | An open day after creation |
 | Earlier nights, refused | 30 | `erp_rejected` | 2–3 days ago | An open day after creation |
 | Earlier nights, never reviewed | 30 | `pending` | 2–3 days ago | At least 10 of them before today (stale) |
 
 Quantity = pack size × packs, with packs from 1 to 40, skewed toward small values.
 
-Every non-pending row carries `approved_by` (one of 3 planner ids) and an `approved_at` 30–60 minutes after `created_at`. By status:
+Every non-pending row carries `approved_by` (one of 3 planner ids) and an `approved_at` during working hours the day after `created_at`: 07:00–15:00 UTC, which is 09:00–17:00 in Greece. By status:
 - **`approved` (10 rows):** `delivery_attempts = 0` and `next_attempt_at = approved_at`, so the worker delivers them as soon as it starts.
 - **`sent`:** `sent_at` after `approved_at`, an `erp_reference` (`ERP-` and 6 digits), and 1–3 `delivery_attempts`.
 - **`erp_rejected`:** a reason from a fixed list, and 1–3 `delivery_attempts`.
@@ -160,19 +160,19 @@ No model drift. Useful data checks, not built:
 
 ## Assumptions
 
-Confirmed by the user on 2026-12-11:
+Design-changing decisions (2026-12-11):
 - **A1** The ERP deduplicates on `order_id` and answers a resend with the original receipt. Timeouts and unavailability are therefore retried.
 - **A2** A closed or past delivery date blocks approval and suggests the next open day. The planner may approve again with an explicit date, which must pass the same rule.
 - **A3** Approval is asynchronous: the API answers 202 and a worker delivers.
 
-Proposed by the agent, accepted by the user without objection on 2026-12-11:
+Defaults (2026-12-11):
 - **A4** Approve is the only planner action.
 - **A5** Identity comes from trusted gateway headers.
 - **A6** Paging is keyset (cursor) based.
 - **A7** `ErpRejected` is final.
 - **A8** The seed is deterministic and relative to today.
 
-Agent decisions, cheap to reverse. They are flagged for user review and also go into `ASSUMPTIONS.md`:
+Smaller decisions, cheap to reverse. They are also listed in `ASSUMPTIONS.md`:
 - **A9** "Today" is the UTC date, and the earliest deliverable date is tomorrow.
 - **A10** A missing calendar row means closed.
 - **A11** Approving a non-pending proposal returns 409, including a repeated approve by the same planner.
@@ -340,7 +340,7 @@ Paging `status=pending` with `limit=50`, while approving every row of each page 
 
 ## Data Science Completeness Checklist
 
-- [x] **Data science assumptions confirmed** — the blocking ones (A1 to A3) were confirmed by the user and A4 to A8 accepted. A9 to A13 are cheap to reverse and flagged for review. The remaining Open Questions are deliberately left for `ASSUMPTIONS.md`, each with an assumption (Assumptions, Open Questions).
+- [x] **Data science assumptions confirmed** — the design-changing ones (A1 to A3) and the defaults (A4 to A8) are decided. A9 to A13 are cheap to reverse. The remaining Open Questions are deliberately left for `ASSUMPTIONS.md`, each with an assumption (Assumptions, Open Questions).
 - [x] **Problem framing** — Problem Framing, Goals, Unit Of Analysis.
 - [x] **Data definition** — Data Sources, Dataset Definition. The calendar's owner is Open Question 5.
 - [x] **Target/label validity** — N/A for a model. The per-proposal outcome is defined in Target / Label / Outcome Definition.

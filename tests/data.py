@@ -10,7 +10,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 TEST_DATABASE_URL = os.environ.get(
-    "TEST_DATABASE_URL", "postgresql://app:app@localhost:5432/app_test"
+    "TEST_DATABASE_URL", "postgresql://app:app@localhost:5433/app_test"
 )
 
 TODAY = datetime.now(UTC).date()  # the same "today" the API uses

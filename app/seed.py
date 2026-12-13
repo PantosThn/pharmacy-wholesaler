@@ -56,10 +56,10 @@ REJECTION_REASONS = [
 ]
 
 # How many proposals of each kind to create (2,000 in total).
-LAST_NIGHT_APPROVED = 10
 LAST_NIGHT_PENDING = 1690
 EARLIER_SENT = 240
 EARLIER_REJECTED = 30
+EARLIER_APPROVED = 10
 EARLIER_PENDING = 30
 SHARE_MOVED_TO_CLOSED_DAY = 0.08
 
@@ -152,7 +152,10 @@ def new_proposal(
 
 
 def approve(rng: random.Random, proposal: Proposal) -> datetime:
-    approved_at = proposal.created_at + timedelta(minutes=rng.randint(30, 60))
+    # Planners review the batch the next working day: 07:00-15:00 UTC is 09:00-17:00 in Greece.
+    next_day = proposal.created_at.date() + timedelta(days=1)
+    approved_at = datetime.combine(next_day, time(7, 0), tzinfo=UTC)
+    approved_at += timedelta(minutes=rng.randint(0, 8 * 60))
     proposal.status = "approved"
     proposal.approved_by = rng.choice(PLANNERS)
     proposal.approved_at = approved_at
@@ -180,8 +183,8 @@ def mark_rejected(rng: random.Random, proposal: Proposal) -> None:
 def build_proposals(
     rng: random.Random, today: date, items: list[Item], calendars: dict[str, Calendar]
 ) -> list[Proposal]:
-    last_night_count = LAST_NIGHT_APPROVED + LAST_NIGHT_PENDING
-    earlier_count = EARLIER_SENT + EARLIER_REJECTED + EARLIER_PENDING
+    last_night_count = LAST_NIGHT_PENDING
+    earlier_count = EARLIER_SENT + EARLIER_REJECTED + EARLIER_APPROVED + EARLIER_PENDING
     # One proposal per item, so no item ever has two pending proposals.
     picked_items = rng.sample(items, last_night_count + earlier_count)
     last_night_items = picked_items[:last_night_count]
@@ -190,16 +193,14 @@ def build_proposals(
     last_night = datetime.combine(today - timedelta(days=1), time(22, 0), tzinfo=UTC)
     proposals = []
 
-    for position, item in enumerate(last_night_items):
+    for item in last_night_items:
         calendar = calendars[item.vendor_id]
         lead_days = rng.randint(1, 14)
         delivery_date = first_open_day(calendar, today + timedelta(days=lead_days))
         created_at = last_night + timedelta(minutes=rng.randint(0, 30))
         proposal = new_proposal(rng, item, created_at, delivery_date)
 
-        if position < LAST_NIGHT_APPROVED:
-            approve(rng, proposal)  # approved but not delivered yet: the worker picks these up
-        elif rng.random() < SHARE_MOVED_TO_CLOSED_DAY:
+        if rng.random() < SHARE_MOVED_TO_CLOSED_DAY:
             # The vendor's calendar changed after the batch ran.
             closed_days = [
                 day
@@ -218,11 +219,19 @@ def build_proposals(
         delivery_date = first_open_day(calendar, created_at.date() + timedelta(days=lead_days))
         proposal = new_proposal(rng, item, created_at, delivery_date)
 
+        sent_and_rejected = EARLIER_SENT + EARLIER_REJECTED
         if position < EARLIER_SENT:
             mark_sent(rng, proposal)
-        elif position < EARLIER_SENT + EARLIER_REJECTED:
+        elif position < sent_and_rejected:
             mark_rejected(rng, proposal)
-        elif position < EARLIER_SENT + EARLIER_REJECTED + EARLIER_PENDING // 2:
+        elif position < sent_and_rejected + EARLIER_APPROVED:
+            # Approved yesterday or the day before, not delivered yet (say, the ERP was
+            # down): the worker sends these as soon as it starts.
+            approve(rng, proposal)
+            proposal.delivery_date = first_open_day(
+                calendar, today + timedelta(days=rng.randint(1, 7))
+            )
+        elif position < sent_and_rejected + EARLIER_APPROVED + EARLIER_PENDING // 2:
             # Never reviewed, and the delivery date has already passed.
             proposal.delivery_date = created_at.date() + timedelta(days=1)
         proposals.append(proposal)

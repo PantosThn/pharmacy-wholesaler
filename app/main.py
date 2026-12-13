@@ -257,7 +257,7 @@ async def list_proposals(
         conditions.append(sql.SQL("status = %(status)s"))
         params["status"] = status
     if search and search.strip():
-        # ponytail: a plain scan is fine for a few thousand rows; add a trigram index for more.
+        # Known limit: a plain scan is fine for a few thousand rows; add a trigram index for more.
         conditions.append(
             sql.SQL(
                 "(id::text ILIKE %(search)s OR item_id ILIKE %(search)s"

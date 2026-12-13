@@ -198,7 +198,7 @@ async def run_forever() -> None:
                 await connection.execute("SET idle_in_transaction_session_timeout = '60s'")
                 while True:
                     erp.mode = await read_fake_erp_mode(connection)
-                    # ponytail: one row at a time, with the row lock held during the ERP
+                    # Known limit: one row at a time, with the row lock held during the ERP
                     # call. Fine for a few thousand orders a day; for much more, run
                     # more workers or move to a lease column and short transactions.
                     if not await deliver_one(connection, erp):

@@ -115,5 +115,10 @@ The screen shows how many days the stock lasts. It shows it in red when the shel
 - **Migrations.** One idempotent `schema.sql` is enough until the first deploy. After that, I
   would use Alembic.
 - **Real authentication**, and rate limiting towards the ERP.
+- **Smarter retries.** These would be next if the ERP can be down for long:
+  - Random jitter in the wait, so stuck orders don't all retry in the same second when the ERP comes back.
+  - A "needs attention" flag after, say, 10 attempts, while still retrying.
+  - A circuit breaker. After a few "unavailable" answers in a row, pause all sending and probe with one order, instead of every order retrying on its own.
+  - Stopping retries once the delivery date has passed. That last one is a product decision.
 - **A fake ERP shared across workers.** The fake keeps its memory per process, so its
   deduplication only holds with one worker. A real ERP doesn't have this problem.

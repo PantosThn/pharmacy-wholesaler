@@ -63,7 +63,7 @@ docker compose run --build --rm api sh -c "ruff check . && ruff format --check .
 ```
 
 Without Docker for the app, you need Python 3.12+, [uv](https://docs.astral.sh/uv/), and the
-database running on localhost:5432:
+database running on localhost:5433 (the compose `db` service publishes it there, because 5432 is often taken):
 
 ```bash
 docker compose up -d db
