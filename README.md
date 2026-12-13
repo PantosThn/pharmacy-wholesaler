@@ -148,28 +148,197 @@ five).
 | `GET /demo/erp-mode` | The fake ERP's mode, for any known user |
 | `PUT /demo/erp-mode` | Change it, for planners only. Body: `{"mode": "normal"}`, `"down"` or `"reject_all"` |
 
-## Try the API
-
-Every request needs the two headers the auth gateway would normally set:
-
-```bash
-curl -H "X-User-Id: maria" -H "X-User-Role: planner" \
-  "localhost:8000/proposals?status=pending&vendor_id=VEN-01&sort=delivery_date&limit=5"
-```
-
-```bash
-curl -X POST -H "X-User-Id: maria" -H "X-User-Role: planner" \
-  localhost:8000/proposals/<proposal-id>/approve
-```
-
-In Windows PowerShell, type `curl.exe` instead of `curl` and put each command on one line. Or use
-the interactive docs at http://localhost:8000/docs.
+## Try the API: a worked example
 
 | Endpoint | What it does |
 |---|---|
 | `GET /proposals` | List proposals. Filters: `vendor_id`, `status`, `search` (part of the id, item code or approver), and `empty_before_delivery=true` (only proposals whose stock runs out before they arrive). Sorting: `sort` and `order`. Paging: `limit`, plus the `cursor` returned as `next_cursor` |
 | `GET /proposals/{id}` | Get one proposal |
 | `POST /proposals/{id}/approve` | Approve a proposal, for planners only. Optional body: `{"delivery_date": "YYYY-MM-DD"}` |
+
+The steps below follow one order from the list to the ERP, then show a retry while the ERP is
+down. Run them in order after `docker compose up --build`. The answers are real, from a run on
+13 December 2026, shortened where marked. Your ids, dates and times will differ: use the ids
+from your own list.
+
+On Windows, run the commands in Git Bash or WSL. Or use the interactive docs at
+http://localhost:8000/docs: each endpoint has "Try it out", with fields for the two headers.
+
+**1. Every request needs the two headers that the auth gateway would normally set.**
+
+```bash
+curl localhost:8000/proposals
+```
+
+```text
+{"detail":"Missing or unknown X-User-Id / X-User-Role headers"}      (HTTP 401)
+```
+
+**2. List the pending proposals of one vendor, two per page.** The default sort is the delivery
+date, so the oldest come first: proposals from earlier nights that nobody approved, whose date has
+already passed.
+
+```bash
+curl -H "X-User-Id: director" -H "X-User-Role: viewer" \
+  "localhost:8000/proposals?status=pending&vendor_id=VEN-01&limit=2"
+```
+
+```text
+{"items": [
+   {"id": "284c3ab4-e5b2-4f55-8aea-5bfb3f70a1b2", "vendor_id": "VEN-01", "item_id": "ITM-02137",
+    "quantity": 75, "delivery_date": "2026-12-11", "status": "pending", "delivery_attempts": 0,
+    "stock_on_hand": 3, "daily_sales": 8, "runs_out_before_delivery": true, ...},
+   {"id": "36a7581e-4f17-4a4e-a2d9-79705115898b", "item_id": "ITM-00542", ...}],
+ "next_cursor": "eyJzb3J0IjoiZGVsaXZlcnlfZGF0ZSIs..."}                (shortened)
+```
+
+Keep the first two ids from your list for the next steps:
+
+```bash
+ID=284c3ab4-e5b2-4f55-8aea-5bfb3f70a1b2
+```
+
+```bash
+ID2=36a7581e-4f17-4a4e-a2d9-79705115898b
+```
+
+The next page is `&cursor=` plus the `next_cursor` you got. It starts right after the last row
+you saw, so approving rows on this page doesn't make the next one skip any.
+
+**3. A viewer can look but not approve.**
+
+```bash
+curl -X POST -H "X-User-Id: director" -H "X-User-Role: viewer" localhost:8000/proposals/$ID/approve
+```
+
+```text
+{"detail":"Only planners can approve proposals"}                     (HTTP 403)
+```
+
+**4. A day the vendor doesn't deliver is refused, with the next open day.** VEN-01 delivers
+Monday to Friday. Use any coming Saturday:
+
+```bash
+curl -X POST -H "X-User-Id: maria" -H "X-User-Role: planner" -H "Content-Type: application/json" \
+  -d '{"delivery_date": "2026-12-19"}' localhost:8000/proposals/$ID/approve
+```
+
+```text
+{"detail":{"code":"delivery_date_not_open","delivery_date":"2026-12-19",
+           "next_open_day":"2026-12-21"}}                            (HTTP 422)
+```
+
+**5. Approve for the suggested day.** The answer is 202: the approval is saved, and the worker
+sends the order next.
+
+```bash
+curl -X POST -H "X-User-Id: maria" -H "X-User-Role: planner" -H "Content-Type: application/json" \
+  -d '{"delivery_date": "2026-12-21"}' localhost:8000/proposals/$ID/approve
+```
+
+```text
+{"id":"284c3ab4-...","delivery_date":"2026-12-21","status":"approved","approved_by":"maria",
+ "approved_at":"2026-12-13T20:18:24.307505Z","delivery_attempts":0,
+ "next_attempt_at":"2026-12-13T20:18:24.307505Z",...}                (HTTP 202, shortened)
+```
+
+**6. A second planner is too late.** Only one approval can win; the answer says who won.
+
+```bash
+curl -X POST -H "X-User-Id: nikos" -H "X-User-Role: planner" localhost:8000/proposals/$ID/approve
+```
+
+```text
+{"detail":{"code":"not_pending","status":"approved","approved_by":"maria"}}   (HTTP 409)
+```
+
+**7. A second later, the order is in the ERP.**
+
+```bash
+curl -H "X-User-Id: director" -H "X-User-Role: viewer" localhost:8000/proposals/$ID
+```
+
+```text
+{"id":"284c3ab4-...","status":"sent","erp_reference":"ERP-1000010","delivery_attempts":1,
+ "sent_at":"2026-12-13T20:18:25.145535Z","last_error":null,...}      (shortened)
+```
+
+The fake ERP's normal mode also fails or refuses about one call in five, so you may see
+`delivery_attempts: 2`, or `erp_rejected` with a reason.
+
+**8. Take the fake ERP down, then approve the second proposal.** (This switch is part of the demo;
+only planners can use it.)
+
+```bash
+curl -X PUT -H "X-User-Id: maria" -H "X-User-Role: planner" -H "Content-Type: application/json" \
+  -d '{"mode": "down"}' localhost:8000/demo/erp-mode
+```
+
+```bash
+curl -X POST -H "X-User-Id: maria" -H "X-User-Role: planner" -H "Content-Type: application/json" \
+  -d '{"delivery_date": "2026-12-21"}' localhost:8000/proposals/$ID2/approve
+```
+
+About 10 seconds later, it is still approved and the worker is retrying:
+
+```bash
+curl -H "X-User-Id: director" -H "X-User-Role: viewer" localhost:8000/proposals/$ID2
+```
+
+```text
+{"status":"approved","delivery_attempts":3,
+ "last_error":"ErpUnavailable: fake ERP: connection refused","erp_reference":null,...}
+```
+
+**9. Bring the ERP back.** Within a few seconds, at its next attempt, the order goes out with the
+same `order_id`:
+
+```bash
+curl -X PUT -H "X-User-Id: maria" -H "X-User-Role: planner" -H "Content-Type: application/json" \
+  -d '{"mode": "normal"}' localhost:8000/demo/erp-mode
+```
+
+A few seconds later:
+
+```bash
+curl -H "X-User-Id: director" -H "X-User-Role: viewer" localhost:8000/proposals/$ID2
+```
+
+```text
+{"status":"sent","delivery_attempts":4,"last_error":null,"erp_reference":"ERP-1000011",...}
+```
+
+The worker's log (`docker compose logs worker`) shows the waits doubling:
+
+```text
+proposal_id=284c3ab4-... attempt=1 outcome=sent erp_reference=ERP-1000010
+proposal_id=36a7581e-... attempt=1 outcome=retry wait_seconds=2 error=ErpUnavailable: fake ERP: connection refused
+proposal_id=36a7581e-... attempt=2 outcome=retry wait_seconds=4 error=ErpUnavailable: fake ERP: connection refused
+proposal_id=36a7581e-... attempt=3 outcome=retry wait_seconds=8 error=ErpUnavailable: fake ERP: connection refused
+proposal_id=36a7581e-... attempt=4 outcome=sent erp_reference=ERP-1000011
+```
+
+Normal mode still fails now and then, and a second run showed the case that matters most: a
+lost reply. The ERP created the order, but its answer never arrived. The worker sent the same
+`order_id` again and got the same reference back, so the ERP has one order, not two:
+
+```text
+proposal_id=36a7581e-... attempt=4 outcome=retry wait_seconds=16 error=ErpTimeout: fake ERP: order created but the response was lost
+proposal_id=36a7581e-... attempt=5 outcome=sent erp_reference=ERP-1000009
+```
+
+**10. Search, and the urgent filter.**
+
+```bash
+curl -H "X-User-Id: director" -H "X-User-Role: viewer" "localhost:8000/proposals?search=maria&status=sent"
+```
+
+```bash
+curl -H "X-User-Id: director" -H "X-User-Role: viewer" "localhost:8000/proposals?status=pending&empty_before_delivery=true"
+```
+
+The first finds the two orders Maria just approved. The second lists only the pending proposals
+whose shelf will be empty before their delivery arrives.
 
 ## Tests
 
