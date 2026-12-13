@@ -5,9 +5,10 @@ proposals. During the day, planners browse them and approve the right ones. A wo
 delivers each approved order to the ERP: reliably, and without creating it twice, as long as
 the ERP deduplicates on `order_id` (`ASSUMPTIONS.md`, Q1).
 
-![The demo page, showing pending proposals whose stock runs out before delivery](docs/demo.png)
+![The demo page: the planners' review queue of pending proposals](docs/demo.png)
 
-*The [demo page](#demo-page): pending proposals whose stock runs out before delivery, ready to approve.*
+*The [demo page](#demo-page): the planners' review queue, with filters, stock figures and an
+Approve button on each proposal.*
 
 ## Run it with Docker (recommended)
 
