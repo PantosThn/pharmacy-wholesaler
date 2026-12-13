@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  checks:
+    name: Lint, types and tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: app # dev-only password, same as compose.yaml
+          POSTGRES_DB: app
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U app"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy .
+      - run: uv run pytest -q
+        env:
+          TEST_DATABASE_URL: postgresql://app:app@localhost:5432/app_test
+
+  compose:
+    name: Single command start (docker compose up)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start everything, the way the README says
+        run: docker compose up --build --detach
+
+      - name: The seed created 2,000 proposals
+        run: |
+          for attempt in $(seq 1 60); do
+            count=$(docker compose exec -T db psql -U app -d app -tAc \
+              "SELECT count(*) FROM order_proposals" 2>/dev/null || true)
+            if [ "$count" = "2000" ]; then echo "2000 proposals"; exit 0; fi
+            sleep 3
+          done
+          echo "Expected 2000 proposals, got: '$count'"; exit 1
+
+      - name: The API answers
+        run: |
+          for attempt in $(seq 1 40); do
+            if curl -fsS -H "X-User-Id: ci" -H "X-User-Role: viewer" \
+                "http://localhost:8000/proposals?limit=1" > /dev/null; then
+              echo "API is up"; exit 0
+            fi
+            sleep 3
+          done
+          echo "The API never answered"; exit 1
+
+      - name: The worker delivered the seeded approved orders
+        run: |
+          for attempt in $(seq 1 60); do
+            waiting=$(docker compose exec -T db psql -U app -d app -tAc \
+              "SELECT count(*) FROM order_proposals WHERE status = 'approved'")
+            if [ "$waiting" = "0" ]; then echo "All approved orders reached the ERP"; exit 0; fi
+            sleep 3
+          done
+          echo "Still $waiting approved orders waiting"; exit 1
+
+      - name: The tests pass inside the image, as in the README
+        run: docker compose run --build --rm api pytest -q
+
+      - name: Show the logs if anything failed
+        if: failure()
+        run: docker compose logs
+
+      - name: Stop everything
+        if: always()
+        run: docker compose down --volumes

@@ -1,5 +1,6 @@
 """The worker, against a real PostgreSQL and a scripted fake ERP."""
 
+import asyncio
 from typing import Any
 
 import psycopg
@@ -7,7 +8,7 @@ import pytest
 
 from app.erp import ErpOrder, ErpReceipt, FakeErpClient, Outcome
 from app.worker import backoff_seconds, deliver_one
-from tests.data import fetch_row, insert_proposal, make_due, upcoming_days
+from tests.data import TEST_DATABASE_URL, fetch_row, insert_proposal, make_due, upcoming_days
 
 pytestmark = pytest.mark.anyio
 
@@ -122,6 +123,52 @@ async def test_a_proposal_approved_after_an_empty_poll_is_picked_up(
 
     assert await deliver_one(connection, erp) is True
     assert fetch_row(proposal_id)["status"] == "sent"
+
+
+class ErpThatHangsAfterCreatingTheOrder:
+    """Creates the order, then never answers, so the test can kill the worker mid-call."""
+
+    def __init__(self) -> None:
+        self.erp = FakeErpClient()
+        self.order_created = asyncio.Event()
+
+    async def send_order(self, order: ErpOrder) -> ErpReceipt:
+        receipt = await self.erp.send_order(order)  # the ERP has the order now...
+        self.order_created.set()
+        await asyncio.sleep(3600)  # ...but its reply never comes back
+        return receipt
+
+
+async def test_a_worker_killed_mid_call_leaves_the_order_safe_to_resend(
+    connection: Connection,
+) -> None:
+    proposal_id = insert_proposal(NEXT_WEEK, approved=True)
+    hanging_erp = ErpThatHangsAfterCreatingTheOrder()
+
+    # The worker dies while waiting for the ERP, after the ERP created the order.
+    delivery = asyncio.create_task(deliver_one(connection, hanging_erp))
+    await hanging_erp.order_created.wait()
+    delivery.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await delivery
+
+    # Nothing was recorded: the step's transaction rolled back.
+    row = fetch_row(proposal_id)
+    assert row["status"] == "approved"
+    assert row["delivery_attempts"] == 0
+
+    # A new worker can claim it, so the row lock was released, and it resends the same
+    # order id. The ERP answers with the order it already has.
+    erp = hanging_erp.erp
+    async with await psycopg.AsyncConnection.connect(
+        TEST_DATABASE_URL, autocommit=True
+    ) as new_worker_connection:
+        assert await deliver_one(new_worker_connection, erp) is True
+
+    row = fetch_row(proposal_id)
+    assert row["status"] == "sent"
+    assert row["erp_reference"] == "ERP-000001"  # the first order, not a second one
+    assert erp.received_order_ids == [str(proposal_id), str(proposal_id)]
 
 
 def test_backoff_doubles_and_stops_at_five_minutes() -> None:

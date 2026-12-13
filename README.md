@@ -73,6 +73,13 @@ docker compose up -d db
 uv run pytest
 ```
 
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every push, on a clean GitHub machine:
+1. ruff, mypy and the tests, against a real PostgreSQL.
+2. `docker compose up --build`, exactly as above. It then checks that the seed created 2,000 proposals, that the API answers, and that the worker delivered the seeded approved orders.
+3. The README's test command, inside the image.
+
 ## How it works
 
 - **The proposal row is the delivery queue.** Approving is one conditional update

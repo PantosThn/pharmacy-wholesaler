@@ -369,6 +369,14 @@ How the tests run:
 
 The test and lint commands are listed in Runtime, and the README repeats them.
 
+`tests/test_worker.py` also kills a worker while it waits for the ERP, after the ERP has created the order. The test checks that nothing was recorded, that another worker can claim the row (so the lock was released), and that the resend gets the original ERP reference.
+
+**CI** (`.github/workflows/ci.yml`) runs on every push, on GitHub's machines:
+- One job runs ruff, mypy and pytest against a PostgreSQL service.
+- The other runs `docker compose up --build` and waits for 2,000 seeded proposals, an answering API and an empty approved queue. Then it runs the README's in-image test command.
+
+This verifies OR-1 and OR-2 on a clean machine.
+
 ## Integration With Data Science Spec
 
 | Contract | Tech Owner | Data Science Owner | Referenced Requirements |
