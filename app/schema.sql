@@ -61,3 +61,11 @@ CREATE TABLE IF NOT EXISTS fake_erp_mode (
     mode text    NOT NULL DEFAULT 'normal' CHECK (mode IN ('normal', 'down', 'reject_all'))
 );
 INSERT INTO fake_erp_mode DEFAULT VALUES ON CONFLICT DO NOTHING;
+
+-- Demo only: the orders the fake ERP has created. A real ERP keeps them when our
+-- worker restarts, so the fake one keeps them here and not in the worker's memory.
+-- Numbers start at 1,000,000: the seed's history uses ERP-000000 to ERP-999999.
+CREATE TABLE IF NOT EXISTS fake_erp_orders (
+    number   bigint GENERATED ALWAYS AS IDENTITY (START WITH 1000000) PRIMARY KEY,
+    order_id text   NOT NULL UNIQUE
+);

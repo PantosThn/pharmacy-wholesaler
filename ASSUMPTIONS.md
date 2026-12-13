@@ -120,5 +120,3 @@ The screen shows how many days the stock lasts. It shows it in red when the shel
   - A "needs attention" flag after, say, 10 attempts, while still retrying.
   - A circuit breaker. After a few "unavailable" answers in a row, pause all sending and probe with one order, instead of every order retrying on its own.
   - Stopping retries once the delivery date has passed. That last one is a product decision.
-- **A fake ERP shared across workers.** The fake keeps its memory per process, so its
-  deduplication only holds with one worker. A real ERP doesn't have this problem.

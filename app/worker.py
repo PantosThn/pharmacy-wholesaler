@@ -18,7 +18,14 @@ import psycopg
 from psycopg.rows import class_row
 
 from app.database import DATABASE_URL
-from app.erp import ErpClient, ErpOrder, ErpRejected, ErpTimeout, ErpUnavailable, FakeErpClient
+from app.erp import (
+    ErpClient,
+    ErpOrder,
+    ErpRejected,
+    ErpTimeout,
+    ErpUnavailable,
+    StoredFakeErpClient,
+)
 
 POLL_SECONDS = 1
 SAFETY_DEADLINE_SECONDS = 30  # in case the ERP client never gives up on its own
@@ -186,7 +193,8 @@ async def read_fake_erp_mode(connection: psycopg.AsyncConnection[Any]) -> str:
 
 
 async def run_forever() -> None:
-    erp = FakeErpClient(random_failures=True)  # the real ERP is not available to us
+    # The real ERP is not available to us. The fake one keeps its orders in the database.
+    erp = StoredFakeErpClient(DATABASE_URL, random_failures=True)
     log.info("worker started")
     while True:
         try:

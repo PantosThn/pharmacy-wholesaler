@@ -7,6 +7,8 @@ from datetime import date
 from enum import StrEnum
 from typing import Protocol
 
+import psycopg
+
 
 @dataclass(frozen=True)
 class ErpOrder:
@@ -104,15 +106,23 @@ class FakeErpClient:
             raise ErpTimeout("fake ERP: no response")
 
         # The order reached the ERP. One it already has is answered from memory.
-        if order.order_id not in self.created_orders:
+        receipt = await self.find_order(order.order_id)
+        if receipt is None:
             if outcome is Outcome.REJECT:
                 raise ErpRejected("item is blocked for this vendor")
-            reference = f"ERP-{len(self.created_orders) + 1:06d}"
-            self.created_orders[order.order_id] = ErpReceipt(reference)
+            receipt = await self.create_order(order.order_id)
 
         if outcome is Outcome.TIMEOUT_AFTER_PROCESSING:
             raise ErpTimeout("fake ERP: order created but the response was lost")
-        return self.created_orders[order.order_id]
+        return receipt
+
+    async def find_order(self, order_id: str) -> ErpReceipt | None:
+        return self.created_orders.get(order_id)
+
+    async def create_order(self, order_id: str) -> ErpReceipt:
+        receipt = ErpReceipt(f"ERP-{len(self.created_orders) + 1:06d}")
+        self.created_orders[order_id] = receipt
+        return receipt
 
     def next_outcome(self) -> Outcome | Exception:
         if self.script:
@@ -126,3 +136,42 @@ class FakeErpClient:
             weights = list(RANDOM_OUTCOME_WEIGHTS.values())
             return self.random.choices(outcomes, weights=weights)[0]
         return Outcome.ACCEPT
+
+
+class StoredFakeErpClient(FakeErpClient):
+    """The fake ERP the worker runs. Its orders live in the fake_erp_orders table.
+
+    A real ERP keeps its orders when our worker restarts, so this one must too:
+    otherwise a retry after a restart would create the order a second time.
+    Each call opens its own autocommit connection, apart from the worker's
+    transaction, so a worker crash that rolls back our row leaves the ERP's order in place.
+    """
+
+    def __init__(
+        self,
+        database_url: str,
+        script: list[Outcome | Exception] | None = None,
+        random_failures: bool = False,
+    ) -> None:
+        super().__init__(script=script, random_failures=random_failures)
+        self.database_url = database_url
+
+    async def find_order(self, order_id: str) -> ErpReceipt | None:
+        return await self.run_one(
+            "SELECT number FROM fake_erp_orders WHERE order_id = %s", order_id
+        )
+
+    async def create_order(self, order_id: str) -> ErpReceipt:
+        receipt = await self.run_one(
+            "INSERT INTO fake_erp_orders (order_id) VALUES (%s) RETURNING number", order_id
+        )
+        assert receipt is not None  # INSERT ... RETURNING always gives the new row
+        return receipt
+
+    async def run_one(self, query: str, order_id: str) -> ErpReceipt | None:
+        async with await psycopg.AsyncConnection.connect(
+            self.database_url, autocommit=True
+        ) as connection:
+            cursor = await connection.execute(query, (order_id,))
+            row = await cursor.fetchone()
+        return ErpReceipt(f"ERP-{row[0]:06d}") if row else None

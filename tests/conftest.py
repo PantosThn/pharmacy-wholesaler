@@ -31,7 +31,9 @@ def test_database() -> None:
             connection.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database_name)))
 
     with psycopg.connect(TEST_DATABASE_URL) as connection:
-        connection.execute("DROP TABLE IF EXISTS order_proposals, vendor_calendar, fake_erp_mode")
+        connection.execute(
+            "DROP TABLE IF EXISTS order_proposals, vendor_calendar, fake_erp_mode, fake_erp_orders"
+        )
         apply_schema(connection)
 
 
@@ -39,7 +41,10 @@ def test_database() -> None:
 def database(test_database: None) -> None:
     """Empty tables for each test that touches the database."""
     with psycopg.connect(TEST_DATABASE_URL) as connection:
-        connection.execute("TRUNCATE order_proposals, vendor_calendar")
+        connection.execute(
+            "TRUNCATE order_proposals, vendor_calendar, fake_erp_orders RESTART IDENTITY"
+        )
+        connection.execute("UPDATE fake_erp_mode SET mode = 'normal'")
 
 
 @pytest.fixture

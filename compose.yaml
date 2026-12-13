@@ -5,6 +5,7 @@ x-app: &app
   environment:
     DATABASE_URL: postgresql://app:app@db:5432/app
     TEST_DATABASE_URL: postgresql://app:app@db:5432/app_test
+    DEMO_ENABLED: "true"
 
 services:
   db:

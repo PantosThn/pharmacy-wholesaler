@@ -11,14 +11,13 @@ import base64
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from enum import StrEnum
 from typing import Annotated, Any
 from uuid import UUID
 
 import psycopg
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
 from psycopg import sql
 from psycopg.rows import class_row
 from psycopg_pool import AsyncConnectionPool
@@ -27,6 +26,7 @@ from pydantic import BaseModel
 from app import demo
 from app.database import DATABASE_URL, Connection
 from app.delivery import is_deliverable, suggest_delivery_date
+from app.identity import CurrentUser, current_user
 
 log = logging.getLogger("api")
 
@@ -138,28 +138,6 @@ class PageCursor(BaseModel):
         ):
             datetime.fromisoformat(self.last_value)  # fails early if it isn't a date and time
         return self.last_value
-
-
-@dataclass(frozen=True)
-class User:
-    id: str
-    is_planner: bool
-
-
-def current_user(
-    user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
-    user_role: Annotated[str | None, Header(alias="X-User-Role")] = None,
-) -> User:
-    """The auth gateway in front of this service sets these two headers.
-
-    They are optional here so that a missing header gives 401, not FastAPI's 422.
-    """
-    if not user_id or user_role not in ("planner", "viewer"):
-        raise HTTPException(401, "Missing or unknown X-User-Id / X-User-Role headers")
-    return User(id=user_id, is_planner=user_role == "planner")
-
-
-CurrentUser = Annotated[User, Depends(current_user)]
 
 
 # Will the shelf be empty before this proposal's delivery arrives? The stock has to last

@@ -429,17 +429,25 @@ function offerNextOpenDay(proposalId, detail) {
 }
 
 async function loadErpMode() {
-  const response = await fetch("/demo/erp-mode");
-  selectSegment("erp-mode", (await response.json()).mode);
+  const response = await fetch("/demo/erp-mode", { headers: apiHeaders() });
+  if (response.ok) selectSegment("erp-mode", (await response.json()).mode);
 }
 
 async function saveErpMode(mode) {
-  await fetch("/demo/erp-mode", {
+  const response = await fetch("/demo/erp-mode", {
     method: "PUT",
-    headers: { "Content-Type": "application/json" },
+    headers: apiHeaders(),
     body: JSON.stringify({ mode }),
   });
-  showToast(ERP_MODE_MESSAGES[mode], mode === "normal" ? "success" : "problem");
+  if (response.status === 403) {
+    showToast("Viewers can look, but only planners can switch the ERP.", "problem");
+    loadErpMode();
+  } else if (!response.ok) {
+    showToast(`Could not switch the ERP (HTTP ${response.status}).`, "problem");
+    loadErpMode();
+  } else {
+    showToast(ERP_MODE_MESSAGES[mode], mode === "normal" ? "success" : "problem");
+  }
 }
 
 // ---- Drawing the table ----

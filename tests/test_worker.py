@@ -6,7 +6,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from app.erp import ErpOrder, ErpReceipt, FakeErpClient, Outcome
+from app.erp import ErpOrder, ErpReceipt, FakeErpClient, Outcome, StoredFakeErpClient
 from app.worker import backoff_seconds, deliver_one
 from tests.data import TEST_DATABASE_URL, fetch_row, insert_proposal, make_due, upcoming_days
 
@@ -61,6 +61,26 @@ async def test_failures_are_retried_with_the_same_order_and_never_duplicated(
     assert row["last_error"] is None
     assert erp.received_order_ids == [str(proposal_id), str(proposal_id)]
     assert row["erp_reference"] == "ERP-000001"  # the ERP's first order, never a second one
+
+
+async def test_the_fake_erp_remembers_its_orders_when_the_worker_restarts(
+    connection: Connection,
+) -> None:
+    first_id = insert_proposal(NEXT_WEEK, approved=True)
+    before_restart = StoredFakeErpClient(
+        TEST_DATABASE_URL, script=[Outcome.TIMEOUT_AFTER_PROCESSING]
+    )
+    await deliver_one(connection, before_restart)  # the ERP created the order, the reply got lost
+    assert fetch_row(first_id)["status"] == "approved"
+
+    after_restart = StoredFakeErpClient(TEST_DATABASE_URL)  # a new process, empty memory
+    make_due(first_id)
+    assert await deliver_one(connection, after_restart) is True
+    assert fetch_row(first_id)["erp_reference"] == "ERP-1000000"  # the original order
+
+    second_id = insert_proposal(NEXT_WEEK, item_id="ITM-SECOND", approved=True)
+    assert await deliver_one(connection, after_restart) is True
+    assert fetch_row(second_id)["erp_reference"] == "ERP-1000001"  # numbering carries on
 
 
 async def test_a_rejection_is_final(connection: Connection) -> None:

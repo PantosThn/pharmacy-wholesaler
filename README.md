@@ -11,7 +11,8 @@ docker compose up --build
 ```
 
 - API: http://localhost:8000. Interactive docs are at http://localhost:8000/docs.
-- Demo page: http://localhost:8000/demo. It is an extra, not part of the brief.
+- Demo page: http://localhost:8000/demo. It is an extra, not part of the brief. It is on only
+  when `DEMO_ENABLED=true`, which `compose.yaml` sets; anywhere else `/demo` answers 404.
 
 | Service | What it does |
 |---|---|
@@ -20,11 +21,11 @@ docker compose up --build
 | `api` | The HTTP API |
 | `worker` | Sends approved proposals to the fake ERP |
 
-The seed's dates are relative to the day it runs. To rebuild them later, restarting the worker
-too so its fake ERP forgets the old orders:
+The seed's dates are relative to the day it runs. To rebuild them later (this also empties
+the fake ERP's orders):
 
 ```bash
-docker compose run --rm seed python -m app.seed --reset && docker compose restart worker
+docker compose run --rm seed python -m app.seed --reset
 ```
 
 ## Try it
@@ -109,6 +110,7 @@ Design notes, the failure-scenario table and the requirements are in
 ```text
 app/
   main.py       HTTP API
+  identity.py   who is calling: the X-User-Id and X-User-Role headers
   worker.py     delivers approved proposals to the ERP
   erp.py        the ERP client contract and the fake ERP
   delivery.py   delivery-date rules: pure functions

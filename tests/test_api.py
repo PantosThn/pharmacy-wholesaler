@@ -346,3 +346,25 @@ async def test_a_malformed_date_gets_fastapis_422(client: AsyncClient) -> None:
 
     assert response.status_code == 422
     assert isinstance(response.json()["detail"], list)  # FastAPI's own validation error
+
+
+async def test_demo_is_404_unless_switched_on(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("DEMO_ENABLED", raising=False)
+    assert (await client.get("/demo")).status_code == 404
+    switch = await client.put("/demo/erp-mode", headers=PLANNER, json={"mode": "down"})
+    assert switch.status_code == 404
+
+
+async def test_only_planners_can_switch_the_fake_erp(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DEMO_ENABLED", "true")
+    down = {"mode": "down"}
+    assert (await client.put("/demo/erp-mode", json=down)).status_code == 401
+    assert (await client.put("/demo/erp-mode", headers=VIEWER, json=down)).status_code == 403
+    assert (await client.get("/demo/erp-mode", headers=VIEWER)).json() == {"mode": "normal"}
+
+    assert (await client.put("/demo/erp-mode", headers=PLANNER, json=down)).status_code == 200
+    assert (await client.get("/demo/erp-mode", headers=VIEWER)).json() == down

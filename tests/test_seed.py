@@ -105,8 +105,9 @@ def test_the_seed_is_realistic_and_repeatable(database: None) -> None:
         stock = connection.execute(
             "SELECT count(*) FILTER (WHERE stock_on_hand IS NULL OR daily_sales IS NULL),"
             " min(daily_sales),"
-            " count(*) FILTER (WHERE stock_on_hand < daily_sales * (delivery_date - current_date))"
-            " FROM order_proposals WHERE status = 'pending'"
+            " count(*) FILTER (WHERE stock_on_hand < daily_sales * (delivery_date - %s))"
+            " FROM order_proposals WHERE status = 'pending'",
+            (SEED_DAY,),  # the seed's own day, not the real one, so the test never goes stale
         ).fetchone()
         assert stock is not None
         missing_figures, lowest_daily_sales, runs_out_before_delivery = stock

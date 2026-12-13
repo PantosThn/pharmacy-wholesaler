@@ -305,7 +305,9 @@ def main() -> None:
     with psycopg.connect(DATABASE_URL) as connection:
         apply_schema(connection)
         if reset:
-            connection.execute("TRUNCATE order_proposals, vendor_calendar")
+            connection.execute(
+                "TRUNCATE order_proposals, vendor_calendar, fake_erp_orders RESTART IDENTITY"
+            )
 
         has_proposals = connection.execute("SELECT 1 FROM order_proposals LIMIT 1").fetchone()
         if has_proposals:

@@ -56,6 +56,18 @@ and the docs.
   breaker, and stopping once the delivery date has passed. I chose to list them under "Not built"
   in `ASSUMPTIONS.md` instead of building them, and to add only CI and a crash test.
 
+- **A second opinion from another tool.** When the work was done, I gave the repository to
+  OpenAI Codex for an independent review. It found three real problems, and I had them fixed:
+  - The demo's fake-ERP switch had no auth: anyone, even a viewer or a caller with no headers,
+    could take the ERP down. Now the demo is off unless `DEMO_ENABLED=true`, the switch needs
+    the identity headers, and only a planner can change it.
+  - A seed test compared with the real current date, so it would have started failing on
+    25 December 2026. It now uses the seed's own fixed day.
+  - The fake ERP kept its orders in the worker's memory. After a worker restart, a retried order
+    whose reply had been lost would be created a second time, and ERP numbers restarted at 1.
+    The fake ERP now keeps its orders in a database table, and a test restarts it mid-delivery.
+  I checked each finding against the code before fixing it, and each fix has a test.
+
 ## What I checked myself
 
 - I ran the service locally and used the demo page to approve proposals. I checked the

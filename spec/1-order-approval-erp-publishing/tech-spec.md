@@ -46,10 +46,11 @@ Web UI ─▶ auth gateway ─(X-User-Id, X-User-Role)─▶ api (FastAPI) ─�
 
 | Module | Responsibility |
 |---|---|
-| `app/main.py` | FastAPI app, connection pool on `app.state` (opened in the lifespan), identity dependency, the three routes, cursor encoding |
+| `app/main.py` | FastAPI app, connection pool on `app.state` (opened in the lifespan), the three routes, cursor encoding |
+| `app/identity.py` | The identity dependency: reads `X-User-Id` and `X-User-Role`, used by the API and the demo |
 | `app/database.py` | `DATABASE_URL`, `apply_schema()`, and the per-request `Connection` dependency (an autocommit connection from the pool) |
 | `app/delivery.py` | Pure date rule (takes `today`) and `next_open_day`; no I/O |
-| `app/erp.py` | ERP contract from the brief, plus `FakeErpClient` |
+| `app/erp.py` | ERP contract from the brief, plus `FakeErpClient` and `StoredFakeErpClient` |
 | `app/worker.py` | Single-step claim → send → record, outcome mapping, backoff, loop; `python -m app.worker` |
 | `app/seed.py` | Applies `schema.sql` and builds the seed dataset; `python -m app.seed [--reset]` |
 | `app/schema.sql` | Tables, constraints and indexes; safe to re-run |
@@ -204,6 +205,8 @@ In the running service, the fake's mode comes from the `fake_erp_mode` table and
 
 Tests never read the table; they script outcomes directly.
 
+The worker runs `StoredFakeErpClient`, which keeps the orders it created in the `fake_erp_orders` table, as a real ERP would keep them. So a restarted worker, or a second one, still answers a repeated `order_id` with the original receipt, and ERP numbers never restart. It writes on its own autocommit connection, outside the worker's transaction, so a worker crash that rolls back the proposal row does not erase the ERP's order. Tests use the in-memory `FakeErpClient`, except the restart test.
+
 ### CLIs
 
 - `python -m app.seed [--reset]`: applies `schema.sql`, then seeds if `order_proposals` is empty. `--reset` truncates and reseeds.
@@ -252,6 +255,8 @@ At a few thousand rows PostgreSQL may still choose sequential scans; re-check wi
 
 `fake_erp_mode` (demo extra): a single row with `mode` set to `normal`, `down` or `reject_all`, defaulting to `normal`. A CHECK on the primary key keeps it to one row.
 
+`fake_erp_orders` (the fake ERP's own storage): `number` is an identity column that gives the reference `ERP-<number>`, and `order_id` is unique. Numbers start at 1,000,000, because the seed's history uses `ERP-000000` to `ERP-999999`. `seed --reset` empties it.
+
 Migrations: `schema.sql` uses `IF NOT EXISTS`. Columns added later use `ALTER TABLE … ADD COLUMN IF NOT EXISTS`, so a database created earlier picks them up on the next seed run. Only the seed step applies it, so api and worker never race on DDL. Retention: none.
 
 ## Pipeline Orchestration
@@ -266,7 +271,7 @@ The row lock is held across the ERP call, so each in-flight send holds one datab
 
 The loop never exits on ERP or database errors. It logs, waits, and continues with a fresh connection.
 
-`docker compose up --scale worker=N` spreads rows across workers through `SKIP LOCKED`. With the fake, though, each process keeps its own ERP state, so A1's deduplication only holds within a process. Run one worker for demos.
+`docker compose up --scale worker=N` spreads rows across workers through `SKIP LOCKED`. The fake ERP keeps its orders in `fake_erp_orders`, so A1's deduplication holds across workers and restarts.
 
 ## Runtime, Deployment, And Configuration
 
@@ -303,9 +308,9 @@ The brief asks for a backend only. The demo page exists so the scenarios can be 
 - Polling every 2 s, so `approved` visibly turns into `sent` or `erp_rejected`. A row flashes when its status changes.
 - A fake-ERP mode switch: normal, down or reject all.
 
-**Endpoints.** Demo only, no auth:
-- `GET /demo/erp-mode` returns `{"mode": ...}`.
-- `PUT /demo/erp-mode` with `{"mode": "normal" | "down" | "reject_all"}` updates the row.
+**Endpoints.** Every `/demo` route answers 404 unless `DEMO_ENABLED=true`; `compose.yaml` sets it for local use. The two ERP routes need the same identity headers as the API:
+- `GET /demo/erp-mode` returns `{"mode": ...}` to any known user.
+- `PUT /demo/erp-mode` with `{"mode": "normal" | "down" | "reject_all"}` updates the row. Planners only; a viewer gets 403.
 
 **What it does not show.** 20 simultaneous approvals, parallel workers and crash recovery are demonstrated by the tests and by `docker compose stop worker` / `start worker`, not by the page.
 
@@ -335,7 +340,7 @@ The API also exposes delivery state through `delivery_attempts`, `last_error` an
 - Approve requires the `planner` role; anyone else gets 403.
 - SQL uses bound parameters only. The sort column comes from a fixed whitelist mapped to `psycopg.sql.Identifier`. The cursor is decoded, type-checked against the sort column's type and bound as a parameter, never interpolated.
 - The only personal data is planner ids.
-- The `/demo` routes have no auth and can switch the fake ERP. They exist for local demos only, behind no gateway, and would be removed or disabled in a real deployment.
+- The `/demo` routes are off unless `DEMO_ENABLED=true`. When on, switching the fake ERP needs the planner role, like approving. A real deployment leaves the flag off.
 - Secrets: `DATABASE_URL` comes from the environment. The compose password is a labelled dev-only value.
 
 ## Performance And Scalability
@@ -414,8 +419,8 @@ Each ERP outcome sets exactly the fields in the outcome table and sets `delivery
 **Verify:** A worker test uses a fake that sleeps past a shortened deadline; the row stays `approved` with `last_error` set. Inspect the session setting.
 
 #### TR-6: The fake ERP covers every outcome
-`FakeErpClient` produces every behaviour in the fake ERP table, in that order of precedence. It can be scripted per call, adds optional latency and records every call.
-**Verify:** ER-2, ER-3, ER-4 and TR-4 use it, and each behaviour appears in at least one test.
+`FakeErpClient` produces every behaviour in the fake ERP table, in that order of precedence. It can be scripted per call, adds optional latency and records every call. `StoredFakeErpClient` keeps the same behaviour but stores its orders in `fake_erp_orders`.
+**Verify:** ER-2, ER-3, ER-4 and TR-4 use it, and each behaviour appears in at least one test. A worker test sends an order through one `StoredFakeErpClient` whose reply is lost, then retries through a new one: it gets the original reference, and the next order gets the next number.
 
 #### TR-7: Seed CLI
 `python -m app.seed` applies the schema and seeds only an empty database; `--reset` truncates and reseeds. The result satisfies DR-1 to DR-6.
