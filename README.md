@@ -43,53 +43,83 @@ docker compose run --rm seed python -m app.seed --reset
 
 ## Run it without Docker
 
-The service needs a real PostgreSQL: it relies on PostgreSQL features (row locks with
-`SKIP LOCKED`, CHECK constraints), so there is no file-database fallback. What you need:
+You need **Python 3.12 or newer** and **[uv](https://docs.astral.sh/uv/)** (uv installs the rest),
+plus a real **PostgreSQL**: the service relies on PostgreSQL features (row locks with
+`SKIP LOCKED`, CHECK constraints), so there is no file-database fallback.
 
-1. **Python 3.12 or newer and [uv](https://docs.astral.sh/uv/).** uv installs everything else.
-2. **PostgreSQL**, in one of two ways:
-   - **Only the database in Docker:** `docker compose up -d db`. It listens on localhost:5433
-     with the user and password the code expects by default, so there is nothing to configure.
-   - **PostgreSQL installed on your machine** (tested with version 17):
-     - Windows: the installer from https://www.postgresql.org/download/windows/. It runs as a
-       service on port 5432. Remember the password you choose for the `postgres` user.
-     - macOS: `brew install postgresql@17`, then `brew services start postgresql@17`.
-     - Linux: your package manager, for example `sudo apt install postgresql`.
+Pick **one** of the two options below and follow only its steps.
 
-     Then create the app's user and database. Open `psql` as the admin user (Windows: "SQL
-     Shell (psql)" in the Start menu; macOS: `"$(brew --prefix postgresql@17)/bin/psql" postgres`,
-     because Homebrew doesn't put this version's `psql` on the PATH; Linux: `sudo -u postgres psql`)
-     and run:
+The `--loop asyncio:SelectorEventLoop` option is for Windows: the PostgreSQL driver's async mode
+can't use the event loop Windows picks by default. On macOS and Linux it changes nothing.
 
-     ```sql
-     CREATE ROLE app LOGIN PASSWORD 'app' CREATEDB;
-     CREATE DATABASE app OWNER app;
-     ```
+### Option A: only the database in Docker (simplest)
 
-     `CREATEDB` lets the tests create their own `app_test` database.
-3. **Settings.** They are environment variables:
+The database listens on **localhost:5433** with the user, password and database name that the
+code uses by default, so you don't set any database settings.
 
-   | Variable | Default | Set it to |
-   |---|---|---|
-   | `DEMO_ENABLED` | off | `true`, to serve the demo page |
-   | `DATABASE_URL` | `postgresql://app:app@localhost:5433/app` | With your own PostgreSQL: `postgresql://app:app@localhost:5432/app` |
-   | `TEST_DATABASE_URL` | `postgresql://app:app@localhost:5433/app_test` | With your own PostgreSQL: `postgresql://app:app@localhost:5432/app_test` |
+1. Start the database:
 
-   Set them in every terminal you use (the API's and the worker's). Pick the block that matches
-   your database:
+   ```bash
+   docker compose up -d db
+   ```
 
-   **Database in Docker** (`docker compose up -d db`): only turn the demo on. The default
-   `DATABASE_URL` already points at port 5433. macOS and Linux, then Windows PowerShell:
+2. In a terminal, turn the demo page on. Make sure no old database settings are left over (they
+   would point the app at the wrong port):
+
+   ```bash
+   unset DATABASE_URL TEST_DATABASE_URL
+   ```
 
    ```bash
    export DEMO_ENABLED=true
    ```
 
-   ```powershell
-   $env:DEMO_ENABLED = "true"
+   Windows PowerShell: `Remove-Item Env:DATABASE_URL, Env:TEST_DATABASE_URL -ErrorAction SilentlyContinue`,
+   then `$env:DEMO_ENABLED = "true"`.
+
+3. Install, create the tables and the demo data, and start the API:
+
+   ```bash
+   uv sync
    ```
 
-   **Your own PostgreSQL** (port 5432): also point the app at it. macOS and Linux:
+   ```bash
+   uv run python -m app.seed
+   ```
+
+   ```bash
+   uv run uvicorn app.main:app --port 8000 --loop asyncio:SelectorEventLoop
+   ```
+
+4. In a **second terminal**, start the worker:
+
+   ```bash
+   uv run python -m app.worker
+   ```
+
+5. Open http://localhost:8000/demo. Tests: `uv run pytest`.
+
+### Option B: PostgreSQL installed on your machine
+
+1. Install PostgreSQL (tested with version 17). It usually runs on port **5432**.
+   - Windows: the installer from https://www.postgresql.org/download/windows/. Remember the
+     password you choose for the `postgres` user.
+   - macOS: `brew install postgresql@17`, then `brew services start postgresql@17`.
+   - Linux: your package manager, for example `sudo apt install postgresql`.
+
+2. Create the app's user and database. Open `psql` as the admin user (Windows: "SQL Shell (psql)"
+   in the Start menu; macOS: `"$(brew --prefix postgresql@17)/bin/psql" postgres`, because
+   Homebrew doesn't put this version's `psql` on the PATH; Linux: `sudo -u postgres psql`) and run:
+
+   ```sql
+   CREATE ROLE app LOGIN PASSWORD 'app' CREATEDB;
+   CREATE DATABASE app OWNER app;
+   ```
+
+   `CREATEDB` lets the tests create their own `app_test` database.
+
+3. In **every** terminal you use (the API's and the worker's), point the app at port 5432 and turn
+   the demo on:
 
    ```bash
    export DEMO_ENABLED=true DATABASE_URL=postgresql://app:app@localhost:5432/app TEST_DATABASE_URL=postgresql://app:app@localhost:5432/app_test
@@ -103,33 +133,16 @@ The service needs a real PostgreSQL: it relies on PostgreSQL features (row locks
    $env:TEST_DATABASE_URL = "postgresql://app:app@localhost:5432/app_test"
    ```
 
-   If you see `connection to server at "127.0.0.1", port 5432 failed: Connection refused`, you set
-   the "own PostgreSQL" values but your database runs in Docker. Run
-   `unset DATABASE_URL TEST_DATABASE_URL` (PowerShell: `Remove-Item Env:DATABASE_URL, Env:TEST_DATABASE_URL`)
-   and start again.
+4. Then the same commands as Option A, steps 3 to 5: `uv sync`, the seed, the API, and the worker
+   in a second terminal.
 
-Then, from the project folder, install, create the tables and the demo data, and start the API:
+### If something goes wrong
 
-```bash
-uv sync
-```
-
-```bash
-uv run python -m app.seed
-```
-
-```bash
-uv run uvicorn app.main:app --port 8000 --loop asyncio:SelectorEventLoop
-```
-
-In a second terminal, with the same settings, start the worker:
-
-```bash
-uv run python -m app.worker
-```
-
-The `--loop` option is for Windows: the PostgreSQL driver's async mode can't use the event loop
-Windows picks by default. On macOS and Linux it changes nothing.
+| You see | Why | Fix |
+|---|---|---|
+| `port 5432 failed: Connection refused` | You set the Option B values, but your database runs in Docker (port 5433) | `unset DATABASE_URL TEST_DATABASE_URL`, then start again |
+| `port 5433 failed: Connection refused` | The Docker database isn't running | `docker compose up -d db` |
+| `/demo` answers 404 | `DEMO_ENABLED` isn't set in the API's terminal | `export DEMO_ENABLED=true`, then restart the API |
 
 To rebuild the demo data later: `uv run python -m app.seed --reset`.
 
