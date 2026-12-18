@@ -12,9 +12,21 @@ class User:
     is_planner: bool
 
 
+# Shown, and prefilled, in the interactive docs at /docs. They change nothing at run time.
+USER_ID_EXAMPLES = {"maria": {"summary": "A planner", "value": "maria"}}
+USER_ROLE_EXAMPLES = {
+    "planner": {"summary": "Can list and approve", "value": "planner"},
+    "viewer": {"summary": "Can only list", "value": "viewer"},
+}
+
+
 def current_user(
-    user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
-    user_role: Annotated[str | None, Header(alias="X-User-Role")] = None,
+    user_id: Annotated[
+        str | None, Header(alias="X-User-Id", openapi_examples=USER_ID_EXAMPLES)
+    ] = None,
+    user_role: Annotated[
+        str | None, Header(alias="X-User-Role", openapi_examples=USER_ROLE_EXAMPLES)
+    ] = None,
 ) -> User:
     """Read X-User-Id and X-User-Role.
 
