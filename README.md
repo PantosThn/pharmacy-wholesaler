@@ -75,7 +75,21 @@ The service needs a real PostgreSQL: it relies on PostgreSQL features (row locks
    | `DATABASE_URL` | `postgresql://app:app@localhost:5433/app` | With your own PostgreSQL: `postgresql://app:app@localhost:5432/app` |
    | `TEST_DATABASE_URL` | `postgresql://app:app@localhost:5433/app_test` | With your own PostgreSQL: `postgresql://app:app@localhost:5432/app_test` |
 
-   Set them in every terminal you use. macOS and Linux:
+   Set them in every terminal you use (the API's and the worker's). Pick the block that matches
+   your database:
+
+   **Database in Docker** (`docker compose up -d db`): only turn the demo on. The default
+   `DATABASE_URL` already points at port 5433. macOS and Linux, then Windows PowerShell:
+
+   ```bash
+   export DEMO_ENABLED=true
+   ```
+
+   ```powershell
+   $env:DEMO_ENABLED = "true"
+   ```
+
+   **Your own PostgreSQL** (port 5432): also point the app at it. macOS and Linux:
 
    ```bash
    export DEMO_ENABLED=true DATABASE_URL=postgresql://app:app@localhost:5432/app TEST_DATABASE_URL=postgresql://app:app@localhost:5432/app_test
@@ -89,7 +103,10 @@ The service needs a real PostgreSQL: it relies on PostgreSQL features (row locks
    $env:TEST_DATABASE_URL = "postgresql://app:app@localhost:5432/app_test"
    ```
 
-   With the database in Docker, only `DEMO_ENABLED` is needed.
+   If you see `connection to server at "127.0.0.1", port 5432 failed: Connection refused`, you set
+   the "own PostgreSQL" values but your database runs in Docker. Run
+   `unset DATABASE_URL TEST_DATABASE_URL` (PowerShell: `Remove-Item Env:DATABASE_URL, Env:TEST_DATABASE_URL`)
+   and start again.
 
 Then, from the project folder, install, create the tables and the demo data, and start the API:
 
