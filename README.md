@@ -57,11 +57,21 @@ can't use the event loop Windows picks by default. On macOS and Linux it changes
 The database listens on **localhost:5433** with the user, password and database name that the
 code uses by default, so you don't set any database settings.
 
-1. Start the database:
+1. Start the database. With Docker Compose:
 
    ```bash
    docker compose up -d db
    ```
+
+   **No Docker Compose?** One command does the same with plain Docker or Podman (use `podman`
+   instead of `docker` if that is what you have):
+
+   ```bash
+   docker run -d --name pharmacy-db -e POSTGRES_USER=app -e POSTGRES_PASSWORD=app -e POSTGRES_DB=app -p 127.0.0.1:5433:5432 postgres:17
+   ```
+
+   After a restart of your computer, start it again with `docker start pharmacy-db`
+   (or `podman start pharmacy-db`).
 
 2. In a terminal, turn the demo page on. Make sure no old database settings are left over (they
    would point the app at the wrong port):
@@ -141,7 +151,7 @@ code uses by default, so you don't set any database settings.
 | You see | Why | Fix |
 |---|---|---|
 | `port 5432 failed: Connection refused` | You set the Option B values, but your database runs in Docker (port 5433) | `unset DATABASE_URL TEST_DATABASE_URL`, then start again |
-| `port 5433 failed: Connection refused` | The Docker database isn't running | `docker compose up -d db` |
+| `port 5433 failed: Connection refused` | The database container isn't running | `docker compose up -d db`, or `docker start pharmacy-db` / `podman start pharmacy-db` |
 | `/demo` answers 404 | `DEMO_ENABLED` isn't set in the API's terminal | `export DEMO_ENABLED=true`, then restart the API |
 
 To rebuild the demo data later: `uv run python -m app.seed --reset`.
